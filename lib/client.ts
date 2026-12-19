@@ -1,0 +1,208 @@
+import { at, type Data, type Item } from "./model";
+import { small } from "../app/capture";
+export async function api(path: string, body?: unknown) {
+  const r = await fetch(
+    "/api/" + path,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { cache: "no-store" },
+  );
+  if (!r.ok)
+    throw Error(
+      (await r.json().catch(() => null))?.error || "Request failed. Try again.",
+    );
+  return r.json();
+}
+export function bounds(day: string) {
+  const start = at(day);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+export async function context(d: Data, day: string, demo: boolean) {
+  const conditions: string[] = [],
+    events: string[] = [];
+  if (demo) return { weather: "64°F · Partly cloudy", events: ["Lunch"] };
+  if (d.city || d.geo)
+    try {
+      let lat: number, lon: number;
+      if (d.geo) {
+        const p = await new Promise<GeolocationPosition>((ok, no) =>
+          navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
+        );
+        lat = p.coords.latitude;
+        lon = p.coords.longitude;
+      } else {
+        const r = await (
+          await fetch(
+            "https://geocoding-api.open-meteo.com/v1/search?count=1&name=" +
+              encodeURIComponent(d.city),
+          )
+        ).json();
+        lat = r.results[0].latitude;
+        lon = r.results[0].longitude;
+      }
+      const r = await (
+        await fetch(
+          "https://api.open-meteo.com/v1/forecast?latitude=" +
+            lat.toFixed(2) +
+            "&longitude=" +
+            lon.toFixed(2) +
+            "&hourly=temperature_2m,precipitation_probability&temperature_unit=fahrenheit&timezone=auto&start_date=" +
+            day +
+            "&end_date=" +
+            day,
+        )
+      ).json();
+      for (const h of [8, 13, 19])
+        conditions.push(
+          h +
+            "h " +
+            Math.round(r.hourly.temperature_2m[h]) +
+            "°F " +
+            r.hourly.precipitation_probability[h] +
+            "% rain",
+        );
+    } catch {
+      conditions.push("Forecast unavailable");
+    }
+  let status = "";
+  try {
+    const r = await api("events", bounds(day));
+    if (!r.connected) status = "Calendar disconnected";
+    for (const ev of r.events) {
+      const kind = ev.title.match(
+        /lunch|wedding|gala|gym|workout|conference|banquet|meeting|office|interview|client|party|flight|concert|reception|dinner|brunch|presentation|outdoor|ceremony|date night/i,
+      )?.[0];
+      const hint = ev.hint.match(
+        /black tie|white tie|semi.formal|business casual|business formal|cocktail attire|smart casual|casual attire|formal attire|formal|casual/i,
+      )?.[0];
+      if (kind || hint)
+        events.push(
+          [kind, ev.time ? new Date(ev.time).getHours() + "h" : "", hint]
+            .filter(Boolean)
+            .join(" "),
+        );
+    }
+  } catch {
+    status = "Reconnect calendar";
+  }
+  return { weather: conditions.join(" · "), events, status };
+}
+export const lookup = (items: Item[], ids: string[]) =>
+  ids.map((id) => items.find((i) => i.id === id)).filter((i): i is Item => !!i);
+export function relevant(d: Data, text: string) {
+  const words = text
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((w) => w.length > 2);
+  const score = (i: Item) =>
+    words.filter((w) =>
+      (i.name + " " + i.detail + " " + i.cat).toLowerCase().includes(w),
+    ).length;
+  const sorted = [...d.items].sort((a, b) => score(b) - score(a));
+  return sorted.filter(
+    (i, n) => sorted.slice(0, n).filter((a) => a.cat === i.cat).length < 5,
+  );
+}
+export async function style(
+  d: Data,
+  text: string,
+  day: string,
+  ai: AI,
+  ctx: Awaited<ReturnType<typeof context>>,
+  sel: string[],
+  history: string[] = [],
+) {
+  const items = relevant(d, text + " " + ctx.events.join(" "));
+  for (const i of lookup(d.items, sel)) if (!items.includes(i)) items.push(i);
+  const candidates = items.map(({ id, name, cat, detail }) => ({
+    id,
+    name,
+    cat,
+    detail,
+  }));
+  const notes = d.notes
+    .filter((n) =>
+      n.source.startsWith("Pattern:")
+        ? items.some((i) => n.source === "Pattern:" + i.id)
+        : /wear|outfit|look|style|match|pair|prefer|goes with|suggest|dress|recommend/i.test(
+            text,
+          ),
+    )
+    .slice(-20)
+    .map((n) => ({ rule: n.text, inferred: n.source.startsWith("Pattern:") }));
+  const r = await ai("style", {
+    text,
+    day,
+    history,
+    weather: ctx.weather,
+    events: ctx.events,
+    candidates,
+    notes,
+    current: sel,
+  });
+  const looks: string[][] = r.looks.filter(
+    (ids: string[]) =>
+      ids.length &&
+      new Set(ids).size === ids.length &&
+      lookup(items, ids).length === ids.length,
+  );
+  return { ...r, looks } as {
+    text: string;
+    looks: string[][];
+    memory: string;
+    day: string;
+    wear: string[];
+  };
+}
+export type AI = (
+  task: string,
+  context: unknown,
+  images?: string[],
+) => Promise<any>;
+export async function renderLook(
+  d: Data,
+  ids: string[],
+  ai: AI,
+  resize = small,
+) {
+  const pieces = lookup(d.items, ids),
+    refs = d.refs.filter(Boolean).slice(0, Math.max(1, 15 - pieces.length));
+  if (!refs.length || !d.refs[0])
+    throw Error("Add a front photo in Settings before trying on.");
+  if (pieces.length > 14)
+    throw Error(
+      "Use up to 14 pieces per preview. You can still save this outfit.",
+    );
+  const extra = pieces
+    .flatMap((piece, index) =>
+      piece.pics.slice(1).map((src) => ({ index, src })),
+    )
+    .slice(0, 15 - refs.length - pieces.length);
+  const images = await Promise.all(
+    [...refs, ...pieces.map((i) => i.pics[0]), ...extra.map((x) => x.src)].map(
+      resize,
+    ),
+  );
+  const info = {
+    personReferences: refs.length,
+    garments: pieces.map((i) => i.name),
+    additionalDetailViewsInOrder: extra.map((x) => pieces[x.index].name),
+  };
+  let fix = "";
+  for (let i = 0; i < 2; i++) {
+    const { image } = await ai("render", { ...info, fix }, images);
+    const verdict = await ai("judge", info, [await resize(image), ...images]);
+    if (verdict.pass) return image as string;
+    fix = verdict.fix;
+  }
+  throw Error(
+    "The preview missed a detail. Showing your actual pieces instead.",
+  );
+}
