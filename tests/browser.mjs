@@ -8,6 +8,7 @@ try {
     [320, 690],
   ]) {
     const page = await b.newPage({
+      reducedMotion: "reduce",
       viewport: { width, height },
       acceptDownloads: true,
     });
@@ -17,6 +18,7 @@ try {
       if (m.type() === "error") console.log("console", m.text());
     });
     await page.goto("http://127.0.0.1:3017/");
+    await page.getByRole("button", { name: "Enter Cher" }).click();
     await page.waitForTimeout(800);
     const shot = async (name) =>
       page.screenshot({ path: "/tmp/cher-" + name + width + ".png" });
@@ -58,6 +60,7 @@ try {
     await page.getByText("Test item", { exact: false }).first().waitFor();
 
     await page.reload();
+    await page.getByRole("button", { name: "Enter Cher" }).click();
     await nav("Closet");
     await page.getByText("Test item", { exact: false }).first().waitFor();
     await nav("Settings");
@@ -69,9 +72,11 @@ try {
     await page.getByPlaceholder(/Passphrase/).fill("test typed words");
     await page.locator('input[accept=".cher"]').setInputFiles(file);
     await page.waitForEvent("load");
+    await page.getByRole("button", { name: "Enter Cher" }).click();
     await page.getByText("Worn today").waitFor();
     await page.context().setOffline(true);
     await page.reload();
+    await page.getByRole("button", { name: "Enter Cher" }).click();
     await page.getByText("Worn today").waitFor();
     console.log("Passed", width);
     await page.close();

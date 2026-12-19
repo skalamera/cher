@@ -3,6 +3,7 @@ import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/bodoni-moda/latin-600-italic.css";
 import "./style.css";
+import LogoReveal from "./logo-reveal";
 export const metadata = {
   title: "Cher • Personal stylist",
   description: "Your digital closet and personal stylist",
@@ -24,7 +25,10 @@ export const metadata = {
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <LogoReveal />
+        <div id="cher-content">{children}</div>
+      </body>
     </html>
   );
 }

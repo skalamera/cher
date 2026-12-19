@@ -5,6 +5,7 @@ import {
   Plus,
   Shirt,
   CalendarDays,
+  ChartNoAxesColumn,
   Settings2,
   ArrowUp,
   Check,
@@ -54,6 +55,8 @@ import {
   relevant,
   bounds,
 } from "../lib/client";
+import { Pic } from "./pic";
+import { Dashboard } from "./dashboard";
 import { Sprint, CameraInput, canvas, small } from "./capture";
 type Session = {
   demo?: boolean;
@@ -67,24 +70,6 @@ function Star() {
     <svg className="star" viewBox="0 0 32 32" fill="currentColor" aria-hidden>
       <path d="M16 0Q17 15 32 16Q17 17 16 32Q15 17 0 16Q15 15 16 0" />
     </svg>
-  );
-}
-function Pic({ src, label }: { src: string; label: string }) {
-  return src.length === 1 ? (
-    <span
-      role="img"
-      aria-label={label}
-      className="sample"
-      style={{
-        backgroundPosition:
-          ((2 + (Number(src) % 2)) * 100) / 3 +
-          "% " +
-          (Math.floor(+src / 2) * 100) / 3 +
-          "%",
-      }}
-    />
-  ) : (
-    <img src={src} alt={label} />
   );
 }
 function Brand() {
@@ -599,6 +584,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     ["Closet", Shirt],
     ["Studio", Layers],
     ["Calendar", CalendarDays],
+    ["Dashboard", ChartNoAxesColumn],
   ] as const;
   function swapChat(ids: string[], i: Item) {
     const alt = d.items.find((a) => a.cat === i.cat && !ids.includes(a.id));
@@ -1138,6 +1124,21 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                   </div>
                 </div>
               </>
+            )}
+            {view === "Dashboard" && (
+              <Dashboard
+                items={d.items}
+                worn={d.worn}
+                today={today}
+                onItem={pick}
+                onStudio={studio}
+                onLog={() => log([], today)}
+                onAdd={add}
+                onDay={(value) => {
+                  setDay(value);
+                  go("Calendar");
+                }}
+              />
             )}
             {view === "Calendar" && (
               <>
