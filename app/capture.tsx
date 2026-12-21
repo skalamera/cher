@@ -1,6 +1,14 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { cats, uid, type Item } from "../lib/model";
-import { Camera, Upload, X, Undo2 } from "lucide-react";
+import {
+  Camera,
+  Upload,
+  X,
+  Undo2,
+  Shirt,
+  Layers,
+  ChevronRight,
+} from "lucide-react";
 export async function canvas(src: Blob | string, max = 2200) {
   const pic = new Image(),
     url = typeof src === "string" ? src : URL.createObjectURL(src);
@@ -286,12 +294,15 @@ export function Sprint({
   busy: boolean;
   lockClose: (locked: boolean) => void;
   close: () => void;
-  done: (items: Item[]) => void;
+  done: (items: Item[], clearSprint: boolean) => void;
   tag?: (pic: string) => Promise<Tag>;
 }) {
   const [draft, setDraft] = useState<Draft>(empty),
     current = useRef(empty),
-    [phase, setPhase] = useState<"loading" | "resume" | "active">("loading"),
+    [single, setSingle] = useState(false),
+    [phase, setPhase] = useState<"loading" | "resume" | "choose" | "active">(
+      "loading",
+    ),
     [library, setLibrary] = useState<Item[]>([]),
     [live, setLive] = useState(false),
     [writing, setWriting] = useState(false),
@@ -313,9 +324,11 @@ export function Sprint({
   const index =
     live || pending
       ? -1
-      : selected
-        ? batch.findIndex((a) => a.item.id === selected)
-        : needs.findIndex(Boolean);
+      : single
+        ? 0
+        : selected
+          ? batch.findIndex((a) => a.item.id === selected)
+          : needs.findIndex(Boolean);
   const duplicate = duplicates[index];
   const c = useRef<HTMLCanvasElement>(null),
     raw = useRef<HTMLCanvasElement | null>(null),
@@ -323,7 +336,12 @@ export function Sprint({
     active = useRef(false),
     checkpoint = useRef<HTMLCanvasElement | null>(null),
     pointers = useRef(new Map<number, { x: number; y: number }>()),
-    pinch = useRef<{ distance: number; zoom: number; u: number; v: number } | null>(null),
+    pinch = useRef<{
+      distance: number;
+      zoom: number;
+      u: number;
+      v: number;
+    } | null>(null),
     r = batch[index];
   const persist = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
@@ -334,6 +352,7 @@ export function Sprint({
     const previous = current.current;
     current.current = next;
     setDraft(next);
+    if (single) return;
     setWriting(true);
     const task = saveSprint(user, previous, next);
     persist.current = task;
@@ -363,7 +382,7 @@ export function Sprint({
       setLibrary(known);
       current.current = saved;
       setDraft(saved);
-      setPhase(saved.batch.length || saved.jobs.length ? "resume" : "active");
+      setPhase(saved.batch.length || saved.jobs.length ? "resume" : "choose");
     })().catch(() =>
       setError(
         "Couldn’t open your Sprint. Check browser storage and reopen Add pieces.",
@@ -408,6 +427,12 @@ export function Sprint({
   function add(files: File[], mode = "new") {
     if (!files.length || closed.current) return;
     setError("");
+    if (
+      single &&
+      mode === "new" &&
+      (current.current.jobs.length || current.current.batch.length)
+    )
+      return;
     if (mode === "new") {
       select("");
       setView(0);
@@ -416,7 +441,7 @@ export function Sprint({
       ...current.current,
       jobs: [
         ...current.current.jobs,
-        ...files.map((file) => ({
+        ...(single ? files.slice(0, 1) : files).map((file) => ({
           id: uid(),
           file,
           mode,
@@ -577,6 +602,7 @@ export function Sprint({
           .filter(Boolean)
           .join(", "),
       })),
+      !single,
     );
   }
   const [view, setView] = useState(0),
@@ -659,7 +685,10 @@ export function Sprint({
     const el = c.current;
     if (!el || points.size !== 2) return;
     const pair = fingerPair();
-    const scale = Math.min(4, Math.max(1, start.zoom * pair.distance / start.distance));
+    const scale = Math.min(
+      4,
+      Math.max(1, (start.zoom * pair.distance) / start.distance),
+    );
     // Apply the scale before measuring, even when React batches pointer events.
     el.style.setProperty("--zoom", String(scale));
     setZoom(scale);
@@ -729,27 +758,105 @@ export function Sprint({
       </small>
     </section>
   );
-  if (phase === "loading") return <p>{err || "Opening Closet Sprint…"}</p>;
-  if (phase === "resume")
+  if (phase === "loading") return <p>{err || "Opening your closet…"}</p>;
+  if (phase !== "active")
     return (
       <>
-        <h2>Continue Closet Sprint?</h2>
-        {progress}
-        <button className="primary" onClick={() => setPhase("active")}>
-          Resume sprint
+        <button
+          className="capture-choice"
+          aria-label="Add a piece"
+          onClick={() => {
+            // Single items are temporary. Leave any saved Sprint in IndexedDB.
+            current.current = empty;
+            setDraft(empty);
+            setSingle(true);
+            setPhase("active");
+          }}
+        >
+          <Shirt />
+          <span>
+            <strong>Add a piece</strong>
+            <small>Take or upload one photo, then review and save.</small>
+          </span>
+          <ChevronRight />
         </button>
-        <button onClick={discard}>Discard sprint</button>
+        <button
+          className="capture-choice"
+          aria-label={phase === "resume" ? "Resume sprint" : "Closet Sprint"}
+          onClick={() => setPhase("active")}
+        >
+          <Layers />
+          <span>
+            <strong>
+              {phase === "resume" ? "Resume sprint" : "Closet Sprint"}
+            </strong>
+            <small>
+              {phase === "resume"
+                ? "Continue your saved batch on this device."
+                : "Keep the camera open or select multiple photos. Review them together."}
+            </small>
+          </span>
+          <ChevronRight />
+        </button>
+        {phase === "resume" && (
+          <>
+            {progress}
+            <button onClick={discard}>Discard sprint</button>
+          </>
+        )}
       </>
     );
   return (
     <>
-      <h2>Closet Sprint</h2>
-      {!live && (
+      <h2>
+        {single ? (count ? "Review piece" : "Add a piece") : "Closet Sprint"}
+      </h2>
+
+      {single && !count && (
+        <small>
+          Fit the whole piece in the frame against a contrasting background. You
+          can add more angles during review.
+        </small>
+      )}
+      {!single && live && (
+        <small>
+          Tap Capture once per piece. Swap in the next item and keep shooting.
+          Tap Finish capture to review everything together.
+        </small>
+      )}
+      {!live && (!single || !count) && (
         <>
-          <p>
-            Take one photo per piece, or upload a batch. Keep the whole piece in
-            frame against a contrasting background.
-          </p>
+          {!single &&
+            (!count ? (
+              <>
+                <p>
+                  Add several pieces now and review them together at the end.
+                </p>
+                <div className="sprint-info">
+                  <span>
+                    <strong>Camera</strong> · Tap Capture for each piece. The
+                    camera stays open until you tap Finish capture.
+                  </span>
+                  <span>
+                    <strong>Upload</strong> · Select several photos at once, one
+                    per piece. Use Add angle later for extra views.
+                  </span>
+                  <small>
+                    Keep the whole piece in frame against a contrasting
+                    background.
+                  </small>
+                </div>
+              </>
+            ) : (
+              <small>
+                {pending
+                  ? "Keep adding pieces while Clad processes your photos."
+                  : flagged
+                    ? "Review the pieces marked ! below, then approve and save."
+                    : "Check the thumbnails below, then approve and save to your closet."}{" "}
+                Save &amp; exit keeps a draft for later.
+              </small>
+            ))}
           <div className="sprint-info">
             <button
               aria-pressed={!!tag}
@@ -772,8 +879,19 @@ export function Sprint({
           </div>
         </>
       )}
-      <CameraInput multiple take={(files) => add(files)} onLive={setLive} />
-      {(!!count || storageError) && progress}
+      {(!single || !count) && (
+        <CameraInput
+          multiple={!single}
+          take={(files) => {
+            if (single) setLive(false);
+            add(files);
+          }}
+          onLive={setLive}
+        />
+      )}
+      {single
+        ? !!pending && <p role="status">Preparing your piece…</p>
+        : (!!count || storageError) && progress}
       {err && <p role="alert">{err}</p>}
       {storageError && (
         <button
@@ -790,7 +908,7 @@ export function Sprint({
           Retry local save
         </button>
       )}
-      {!live && !!count && (
+      {!single && !live && !!count && (
         <>
           <div className="row">
             <button disabled={writing || busy || storageError} onClick={close}>
@@ -808,21 +926,23 @@ export function Sprint({
       )}
       {!live && !pending && !!batch.length && (
         <>
-          <div className="row sprint-strip">
-            {batch.map((a, i) => (
-              <button
-                key={a.item.id}
-                className={i === index ? "active" : ""}
-                title={a.item.name || "Piece " + (i + 1)}
-                onClick={() => focus(a.item.id)}
-              >
-                {i + 1}
-                {needs[i] ? " !" : ""}
-                <img alt="" src={a.item.pics[0]} />
-              </button>
-            ))}
-          </div>
-          {flagged > 0 && (!needs[index] || selected) && (
+          {!single && (
+            <div className="row sprint-strip">
+              {batch.map((a, i) => (
+                <button
+                  key={a.item.id}
+                  className={i === index ? "active" : ""}
+                  title={a.item.name || "Piece " + (i + 1)}
+                  onClick={() => focus(a.item.id)}
+                >
+                  {i + 1}
+                  {needs[i] ? " !" : ""}
+                  <img alt="" src={a.item.pics[0]} />
+                </button>
+              ))}
+            </div>
+          )}
+          {!single && flagged > 0 && (!needs[index] || selected) && (
             <button onClick={() => focus()}>Review flagged pieces</button>
           )}
           {r && (
@@ -886,7 +1006,10 @@ export function Sprint({
                   style={{ "--zoom": zoom } as React.CSSProperties}
                 />
               </div>
-              <small>Pinch to zoom, drag with two fingers to pan, or brush with one finger.</small>
+              <small>
+                Pinch to zoom, drag with two fingers to pan, or brush with one
+                finger.
+              </small>
               <div className="row">
                 {["restore", "erase"].map((s) => (
                   <button
@@ -1044,7 +1167,7 @@ export function Sprint({
                   <X /> Remove
                 </button>
               </div>
-              {needs[index] && !duplicate && (
+              {!single && needs[index] && !duplicate && (
                 <button
                   onClick={() => {
                     edit({ checked: true });
@@ -1072,7 +1195,7 @@ export function Sprint({
             }
             onClick={approve}
           >
-            Approve {batch.length} and save
+            {single ? "Save piece" : `Approve ${batch.length} and save`}
           </button>
         </>
       )}

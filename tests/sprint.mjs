@@ -38,6 +38,8 @@ try {
   await click("Open navigation");
   await click("Closet");
   await click("Add pieces");
+  await click("Closet Sprint");
+  await click("Disable Gemini identification");
   await click("Camera");
   await p.getByText(/Camera unavailable/).waitFor({ timeout: 3500 });
   const sample = readFileSync("public/clad.png");
@@ -88,6 +90,7 @@ try {
   await click("Closet");
   assert.equal(await p.locator(".grid button").count(), 9);
   await click("Add pieces");
+  await click("Closet Sprint");
   await load(1);
   await p.getByText(/Possible duplicate/).waitFor();
   await click("Keep both");

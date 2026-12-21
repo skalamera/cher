@@ -27,9 +27,11 @@ export function bounds(day: string) {
 export async function deviceCity(position?: GeolocationPosition) {
   if (typeof navigator === "undefined" || !navigator.geolocation) return "";
   try {
-    const p = position ?? await new Promise<GeolocationPosition>((ok, no) =>
-      navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
-    );
+    const p =
+      position ??
+      (await new Promise<GeolocationPosition>((ok, no) =>
+        navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
+      ));
     const lat = Number(p.coords.latitude.toFixed(2));
     const lon = Number(p.coords.longitude.toFixed(2));
     const cacheKey = `clad.weatherCity.${lat},${lon}`;
@@ -45,13 +47,48 @@ export async function deviceCity(position?: GeolocationPosition) {
     );
     if (!response.ok) return "";
     const place = await response.json();
-    const name = place.city || place.locality || place.principalSubdivision || "";
+    const name =
+      place.city || place.locality || place.principalSubdivision || "";
     if (name) localStorage.setItem(cacheKey, name);
     return name;
   } catch {
     return "";
   }
 }
+export async function weatherLocation(
+  geo: boolean,
+  city: string,
+  signal?: AbortSignal,
+) {
+  if (geo) {
+    const position = await new Promise<GeolocationPosition>((ok, no) =>
+      navigator.geolocation.getCurrentPosition(ok, no, {
+        timeout: 6000,
+        maximumAge: 60000,
+      }),
+    );
+    return {
+      lat: position.coords.latitude,
+      lon: position.coords.longitude,
+      position,
+      city,
+    };
+  }
+  const response = await fetch(
+    "https://geocoding-api.open-meteo.com/v1/search?count=1&name=" +
+      encodeURIComponent(city.trim()),
+    { signal },
+  );
+  const match = (await response.json()).results?.[0];
+  if (!match) throw new Error("City unavailable");
+  return {
+    lat: Number(match.latitude),
+    lon: Number(match.longitude),
+    city: match.name || city,
+    position: undefined,
+  };
+}
+
 export async function context(d: Data, day: string, demo: boolean) {
   const conditions: string[] = [],
     events: string[] = [];
@@ -59,25 +96,8 @@ export async function context(d: Data, day: string, demo: boolean) {
   let place = d.geo ? d.weatherCity || "" : d.city;
   if (d.city || d.geo)
     try {
-      let lat: number, lon: number;
-      if (d.geo) {
-        const p = await new Promise<GeolocationPosition>((ok, no) =>
-          navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
-        );
-        lat = p.coords.latitude;
-        lon = p.coords.longitude;
-        place = await deviceCity(p);
-      } else {
-        const r = await (
-          await fetch(
-            "https://geocoding-api.open-meteo.com/v1/search?count=1&name=" +
-              encodeURIComponent(d.city),
-          )
-        ).json();
-        lat = r.results[0].latitude;
-        lon = r.results[0].longitude;
-        place = r.results[0].name || d.city;
-      }
+      const { lat, lon, position, city } = await weatherLocation(d.geo, d.city);
+      place = position ? await deviceCity(position) : city;
       const r = await (
         await fetch(
           "https://api.open-meteo.com/v1/forecast?latitude=" +

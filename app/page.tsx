@@ -10,7 +10,6 @@ import {
   ArrowUp,
   Check,
   Sun,
-  CloudSun,
   Heart,
   RefreshCw,
   ChevronLeft,
@@ -57,7 +56,9 @@ import {
   bounds,
 } from "../lib/client";
 import { profileReply } from "../lib/profile";
+import { Weather } from "./weather";
 import { Pic } from "./pic";
+import { Copy } from "lucide-react";
 import {
   SettingsFrame,
   ProviderKeys,
@@ -85,13 +86,11 @@ function Star() {
   );
 }
 function TryOnLoading({ busy }: { busy: string }) {
-  const label = busy.startsWith("Trying ") ? busy : "Generating your full-body try-on…";
+  const label = busy.startsWith("Trying ")
+    ? busy
+    : "Generating your full-body try-on…";
   return (
-    <div
-      className="try-on-loading"
-      role="status"
-      aria-label={label}
-    >
+    <div className="try-on-loading" role="status" aria-label={label}>
       <video autoPlay loop muted playsInline aria-hidden="true">
         <source src="/try-on_animation.mp4" type="video/mp4" />
       </video>
@@ -214,6 +213,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
   const [d, setData] = useState(start),
     latest = useRef(d),
     [view, setView] = useState("Today"),
+    [routeKey, setRouteKey] = useState(0),
     [side, setSide] = useState(true),
     [drawer, setDrawer] = useState(false),
     [savingSprint, setSavingSprint] = useState(false),
@@ -236,6 +236,8 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     [cat, setCat] = useState("All"),
     [edit, setEdit] = useState(""),
     [item, setItem] = useState<Item>(),
+    [variantColor, setVariantColor] = useState(""),
+    [variantOpen, setVariantOpen] = useState(false),
     [idx, setIdx] = useState(0),
     [pass, setPass] = useState(""),
     [access, setAccess] = useState(""),
@@ -249,9 +251,36 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     if (modal) setDrawer(false);
     if (modal === "Models" && approvedImages) setImageChoice(approvedImages);
   }, [modal]);
-  const main = useRef<HTMLDivElement>(null),
+  const navigation = useRef<{ view: string; chat: string }[]>([]),
+    main = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
     running = useRef(false);
+  useEffect(() => {
+    window.history.pushState({ cladNavigation: true, root: true }, "");
+    const onPopState = () => {
+      if (modal || drawer) {
+        setModal("");
+        setDrawer(false);
+        setRouteKey((k) => k + 1);
+        return;
+      }
+      const previous = navigation.current.pop();
+      if (!previous) {
+        window.history.pushState({ cladNavigation: true, root: true }, "");
+        return;
+      }
+      setRouteKey((k) => k + 1);
+      setView(previous.view);
+      setChat(previous.chat);
+      setMsg("");
+      setShowMenu(false);
+      main.current?.scrollTo(0, 0);
+      if (previous.view === "Today")
+        setSelected(latest.current.plans[date()]?.looks[0] || []);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [modal, drawer, routeKey]);
   const plan = d.plans[today],
     current = d.chats.find((a) => a.id === chat),
     look = lookup(d.items, selected),
@@ -286,6 +315,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       (start.onboardingProgress !== undefined && start.onboardingProgress < 7),
   );
   function go(v: string) {
+    const current = { view: view === "Studio" ? returned : view, chat };
+    navigation.current.push(current);
+    window.history.pushState({ cladNavigation: true }, "");
+    setRouteKey((k) => k + 1);
     setMsg("");
     setView(v);
     setDrawer(false);
@@ -305,7 +338,65 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
   function pick(i: Item) {
     setItem({ ...i });
     setIdx(0);
+    setVariantOpen(false);
     setModal("Piece");
+  }
+  function createColorVariant() {
+    if (!item || !variantColor.trim()) return;
+    const source = item;
+    const color = variantColor.trim();
+    if (demo) {
+      setMsg(
+        "Color image generation is unavailable in the demo closet. Open your signed-in closet to use your AI settings.",
+      );
+      return;
+    }
+    if (!imageProvider || !consented.current) {
+      setMsg(
+        "Enable AI processing and virtual try-on in Settings → Models to generate a color variant.",
+      );
+      return;
+    }
+    run("Generating " + color + " variant…", async () => {
+      const result = await ai(
+        "recolor",
+        {
+          color,
+          item: source.name,
+          instruction:
+            "Change the item color to " +
+            color +
+            ". Preserve all other details exactly.",
+        },
+        [await small(source.pics[0])],
+      );
+      if (typeof result.image !== "string")
+        throw Error("The color variant could not be generated.");
+      const variant: Item = {
+        ...source,
+        id: uid(),
+        name: source.name.replace(/\s*[·-]\s*[^·-]+$/, "") + " · " + color,
+        detail:
+          "Color: " + color + (source.detail ? " · " + source.detail : ""),
+        fingerprint: "",
+        sourceHash: undefined,
+        pics: [result.image],
+      };
+      const updated = {
+        ...latest.current,
+        items: [...latest.current.items, variant],
+        changes: latest.current.changes + 1,
+      };
+      await write(user, updated);
+      latest.current = updated;
+      setData(updated);
+      setItem(variant);
+      setIdx(0);
+      setVariantColor("");
+      setVariantOpen(false);
+      setModal("Piece");
+      setMsg("Generated and saved " + color + " variant.");
+    });
   }
   function run(label: string, job: () => Promise<void>) {
     if (running.current) return;
@@ -371,7 +462,9 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         });
       };
       if (switched) return request("continue");
-      const result = await request(state.tryOnFallback === false ? undefined : "auto");
+      const result = await request(
+        state.tryOnFallback === false ? undefined : "auto",
+      );
       if (result.retryWith !== backup) return result;
       switched = true;
       setBusy("Trying " + backupName + " for this try-on…");
@@ -413,7 +506,12 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     const state = latest.current;
     if (!state.items.length || (!force && state.plans[which])) return;
     const ctx = await context(state, which, demo);
-    if (state.geo && latest.current.geo && ctx.place && ctx.place !== state.weatherCity)
+    if (
+      state.geo &&
+      latest.current.geo &&
+      ctx.place &&
+      ctx.place !== state.weatherCity
+    )
       save({ weatherCity: ctx.place });
     const r = demo
       ? null
@@ -545,7 +643,8 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         .catch((e) => {
           setCalendarConnected(false);
           setAccess(
-            e.message || "Couldn’t check Google Calendar. Reconnect to try again.",
+            e.message ||
+              "Couldn’t check Google Calendar. Reconnect to try again.",
           );
         });
   }, [modal]);
@@ -846,7 +945,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         ? d.favorites.filter((a) => key(a) !== key(selected))
         : [...d.favorites, selected],
     });
-  const add = () => setModal("Add pieces");
+  const add = () => {
+    setMsg("");
+    setModal("Add pieces");
+  };
   const greeting = new Date().getHours();
   const chatView = view === "Chat" || view === "Today";
   const group = plan?.looks || [];
@@ -1018,11 +1120,12 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                   : view}
           </span>
           <Brand dark={d.dark} mobile />
-          <button className="weather" onClick={() => setModal("Connectors")}>
-            <CloudSun />
-            {plan?.weather?.split(" · ")[0] || "Weather"}
-            <span className="desktop">{demo ? "Partly cloudy" : ""}</span>
-          </button>
+          <Weather
+            geo={d.geo}
+            city={d.city.trim()}
+            demo={demo}
+            open={() => setModal("Connectors")}
+          />
         </header>
         <div className="scroll" ref={main}>
           <div className={"content " + (chatView ? "narrow" : "")}>
@@ -1070,16 +1173,19 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                         ) : tryOnBusy ? (
                           <TryOnLoading busy={busy} />
                         ) : (
-                          !demoLook && (
-                            <div className="flat">
-                              {look.map((i) => (
-                                <Pic
-                                  key={i.id}
-                                  src={i.pics[0]}
-                                  label={i.name}
-                                />
-                              ))}
-                            </div>
+                          (!demoLook || imageProvider) && (
+                            <button
+                              className="primary portrait-try-on"
+                              disabled={!!busy}
+                              onClick={() =>
+                                run("Creating preview…", () =>
+                                  previewFor(selected),
+                                )
+                              }
+                            >
+                              <Star />
+                              Try on
+                            </button>
                           )
                         )}
                         <button
@@ -1130,18 +1236,6 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                             Edit look
                           </button>
                         </div>
-                        {!preview && (!demoLook || imageProvider) && (
-                          <button
-                            disabled={!!busy}
-                            onClick={() =>
-                              run("Creating preview…", () =>
-                                previewFor(selected),
-                              )
-                            }
-                          >
-                            Try on
-                          </button>
-                        )}
                       </div>
                     </div>
                     {reviewNote}
@@ -1626,14 +1720,14 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                           })
                       : undefined
                   }
-                  done={(items) =>
+                  done={(items, clearSprint) =>
                     run("Saving locally…", async () => {
                       const updated = {
                         ...latest.current,
                         items: [...latest.current.items, ...items],
                         changes: latest.current.changes + items.length,
                       };
-                      await write(user, updated, true);
+                      await write(user, updated, clearSprint);
                       latest.current = updated;
                       setData(updated);
                       setCat("All");
@@ -1682,18 +1776,110 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                       <option key={a}>{a}</option>
                     ))}
                   </select>
+                  <div className="row">
+                    <label className="btn">
+                      Replace photo
+                      <input
+                        className="sr"
+                        aria-label="Replace item photo"
+                        type="file"
+                        accept="image/*"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const photo = (await canvas(file)).toDataURL(
+                              "image/webp",
+                              0.97,
+                            );
+                            setItem({
+                              ...item,
+                              pics: [photo, ...item.pics.slice(1)],
+                              fingerprint: "",
+                              sourceHash: "",
+                            });
+                            setIdx(0);
+                          } catch {
+                            setMsg(
+                              "Couldn’t open that photo. Try a JPEG or PNG.",
+                            );
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        save({
+                          items: d.items.map((a) =>
+                            a.id === item.id ? item : a,
+                          ),
+                        });
+                        setModal("");
+                      }}
+                    >
+                      Save details
+                    </button>
+                  </div>
                   <button
                     onClick={() => {
-                      save({
-                        items: d.items.map((a) =>
-                          a.id === item.id ? item : a,
-                        ),
-                      });
-                      setModal("");
+                      setVariantColor("");
+                      setVariantOpen((open) => !open);
                     }}
+                    aria-expanded={variantOpen}
                   >
-                    Save details
+                    <Copy /> {variantOpen ? "Close color options" : "Duplicate in another color"}
                   </button>
+                  {variantOpen && (
+                    <div className="color-variant">
+                      <p>
+                        Choose a color. Clad will make a separate closet item
+                        with the same shape and details in that color.
+                      </p>
+                      <label htmlFor="variant-color">New color</label>
+                      <input
+                        id="variant-color"
+                        autoFocus
+                        value={variantColor}
+                        onChange={(e) => setVariantColor(e.target.value)}
+                        placeholder="e.g. forest green"
+                      />
+                      <div className="color-swatches" aria-label="Suggested colors">
+                        {["Black", "White", "Navy", "Red", "Forest green", "Camel", "Pink"].map((color) => (
+                          <button
+                            key={color}
+                            type="button"
+                            aria-pressed={variantColor.toLowerCase() === color.toLowerCase()}
+                            onClick={() => setVariantColor(color)}
+                          >
+                            {color}
+                          </button>
+                        ))}
+                      </div>
+                      {demo ? (
+                        <small>
+                          Live image generation is unavailable in the demo
+                          closet. Open your signed-in closet to use your AI
+                          settings.
+                        </small>
+                      ) : !imageProvider ? (
+                        <small>
+                          Enable AI processing and a virtual try-on model in
+                          Settings → Models first.
+                        </small>
+                      ) : null}
+                      <button
+                        className="primary"
+                        disabled={
+                          !variantColor.trim() || !!busy || !imageProvider || demo
+                        }
+                        onClick={createColorVariant}
+                      >
+                        Generate color variant
+                      </button>
+                    </div>
+                  )}
                   <button onClick={() => studio(combos(d.items, item)[0])}>
                     Style this piece
                   </button>
@@ -1876,7 +2062,8 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                           ? "Active provider — " + approvedImages + ". "
                           : ""}
                         Clad sends body photos and selected pieces to your
-                        preferred provider first for generation and review. API charges may apply.
+                        preferred provider first for generation and review. API
+                        charges may apply.
                       </p>
                       {!(imageChoice === "Gemini" ? s.gemini : s.openai) ? (
                         <p>
@@ -2000,14 +2187,18 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                   <h3>Try-on fallback</h3>
                   <p>
                     If your preferred provider fails, Clad can send your photos
-                    to the other provider for this try-on. The backup requires API access and may incur charges.
+                    to the other provider for this try-on. The backup requires
+                    API access and may incur charges.
                   </p>
                   <button
                     disabled={!!busy}
                     aria-pressed={d.tryOnFallback !== false}
-                    onClick={() => save({ tryOnFallback: d.tryOnFallback === false })}
+                    onClick={() =>
+                      save({ tryOnFallback: d.tryOnFallback === false })
+                    }
                   >
-                    Automatic fallback {d.tryOnFallback === false ? "off" : "on"}
+                    Automatic fallback{" "}
+                    {d.tryOnFallback === false ? "off" : "on"}
                   </button>
                   <ProviderKeys
                     status={s}
@@ -2353,9 +2544,16 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                   <h3>Local forecast</h3>
                   {d.geo ? (
                     <p role="status">
-                      {findingCity ? "Finding your city…" : d.weatherCity
-                        ? <>Using device location · <strong>{d.weatherCity}</strong></>
-                        : "City unavailable. Check location access or enter a city manually."}
+                      {findingCity ? (
+                        "Finding your city…"
+                      ) : d.weatherCity ? (
+                        <>
+                          Using device location ·{" "}
+                          <strong>{d.weatherCity}</strong>
+                        </>
+                      ) : (
+                        "City unavailable. Check location access or enter a city manually."
+                      )}
                     </p>
                   ) : (
                     <input
@@ -2390,10 +2588,19 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                     >
                       Open-Meteo
                     </a>{" "}
-                    for forecasts. Device coordinates are rounded before city lookup.
-                    City lookup by{" "}
-                    <a href="https://www.bigdatacloud.com/" target="_blank" rel="noreferrer">BigDataCloud</a>.
-                    {demo ? " Demo weather is simulated." : ""}
+                    for forecasts. Device coordinates are rounded before city
+                    lookup. City lookup by{" "}
+                    <a
+                      href="https://www.bigdatacloud.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      BigDataCloud
+                    </a>
+                    .
+                    {demo
+                      ? " Demo outfit suggestions use simulated weather. Choose a location for live header conditions."
+                      : ""}
                   </p>
                   <h3>Google</h3>
                   {demo && (

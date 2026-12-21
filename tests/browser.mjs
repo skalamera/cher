@@ -69,9 +69,10 @@ try {
     await nav("Closet");
     await shot("closet");
     await click("Add pieces");
+    await click("Add a piece");
     await page.getByLabel("Upload photos").setInputFiles("public/clad.png");
     await page.getByPlaceholder("Item name").fill("Test item");
-    await click("Approve 1 and save");
+    await click("Save piece");
     await page.getByText("Test item", { exact: false }).first().waitFor();
 
     await page.reload();

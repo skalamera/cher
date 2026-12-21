@@ -19,6 +19,7 @@ try {
   await click("Open navigation");
   await click("Closet");
   await click("Add pieces");
+  await click("Closet Sprint");
   const photos = await p.evaluate(async () => {
     const img = new Image();
     img.src = "/sample.png";

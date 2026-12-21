@@ -36,25 +36,35 @@ async function tryOn(
 ) {
   const other = job.provider === "Gemini" ? "OpenAI" : "Gemini";
   const available = credentials.status();
-  const canSwitch = job.fallback && (other === "Gemini" ? available.gemini : available.openai);
+  const canSwitch =
+    job.fallback && (other === "Gemini" ? available.gemini : available.openai);
   const useBackup = job.fallback === "continue";
   if (useBackup && !canSwitch)
     return json({ error: "The backup provider is no longer available." }, 503);
   const provider = useBackup ? other : job.provider;
   await record?.(provider);
   try {
-    const result = await runAI({ ...job, provider }, credentials.keys[provider]);
+    const result = await runAI(
+      { ...job, provider },
+      credentials.keys[provider],
+    );
     return json({ ...result, provider });
   } catch (error) {
     if (error instanceof RefusedImage)
-      return json({ error: "The provider declined this try-on. Try different photos." }, 422);
-    if (!useBackup && canSwitch)
-      return json({ retryWith: other });
-    return json({
-      error: useBackup
-        ? "Neither provider could finish this try-on. Please try again later."
-        : provider + " couldn’t finish this try-on. Check model access and quota.",
-    }, 502);
+      return json(
+        { error: "The provider declined this try-on. Try different photos." },
+        422,
+      );
+    if (!useBackup && canSwitch) return json({ retryWith: other });
+    return json(
+      {
+        error: useBackup
+          ? "Neither provider could finish this try-on. Please try again later."
+          : provider +
+            " couldn’t finish this try-on. Check model access and quota.",
+      },
+      502,
+    );
   }
 }
 
@@ -73,17 +83,13 @@ async function route(req: NextRequest) {
   function allowTag(consent: unknown, available: boolean) {
     if (typeof consent !== "boolean" || (consent && !available)) return deny();
     const response = json({ tagEnabled: consent });
-    response.cookies.set(
-      tagCookie,
-      consent ? "" : "off",
-      {
-        httpOnly: true,
-        secure: !!base,
-        sameSite: "strict",
-        path: "/api",
-        maxAge: consent ? 0 : 31536000,
-      },
-    );
+    response.cookies.set(tagCookie, consent ? "" : "off", {
+      httpOnly: true,
+      secure: !!base,
+      sameSite: "strict",
+      path: "/api",
+      maxAge: consent ? 0 : 31536000,
+    });
     return response;
   }
   const demo =
@@ -168,13 +174,16 @@ async function route(req: NextRequest) {
         return deny();
     } else if (task === "style") {
       if (!chatEnabled || provider !== "Gemini" || images.length) return deny();
+    } else if (task === "recolor") {
+      if (provider !== tryOnProvider || images.length !== 1) return deny();
     } else if (
       (task !== "render" && task !== "judge") ||
       provider !== tryOnProvider ||
       images.length < (task === "render" ? 2 : 3)
     )
       return deny();
-    if (task === "render" || task === "judge") return tryOn(job.data, credentials);
+    if (task === "render" || task === "judge")
+      return tryOn(job.data, credentials);
     try {
       return json(await runAI(job.data, credentials.keys[provider]));
     } catch (error) {
@@ -444,10 +453,11 @@ async function route(req: NextRequest) {
         job.images.length !== 1)
     )
       return deny();
-    const record = (provider: Job["provider"]) => db.query(
-      "insert into usage(day,provider,task) values(current_date,$1,$2) on conflict(day,provider,task) do update set calls=usage.calls+1",
-      [provider, job.task],
-    );
+    const record = (provider: Job["provider"]) =>
+      db.query(
+        "insert into usage(day,provider,task) values(current_date,$1,$2) on conflict(day,provider,task) do update set calls=usage.calls+1",
+        [provider, job.task],
+      );
     if (job.task === "render" || job.task === "judge")
       return tryOn(job, credentials, record);
     await record(job.provider);
