@@ -65,11 +65,15 @@ export function requestedDay(
   } else {
     // Judge tense in the clause that holds the weekday; a clause with no verb
     // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its
-    // sentence. "this <day>" points forward on its own, so a past verb in an
-    // EARLIER clause only reaches it through a bare item list ("I wore jeans,
-    // boots and a sweater this Friday"), never a new request ("I wore jeans
-    // last week, suggest a different outfit for this Friday"); a past clause
-    // after it always counts ("This Friday, I wore jeans").
+    // sentence. "this <day>" points forward on its own: a clause that reads as
+    // a request never consults the sentence ("I wore jeans last week, this
+    // Friday I need an outfit", "For this Friday, suggest ... what I wore");
+    // otherwise a past clause after it counts ("This Friday, I wore jeans") and
+    // an EARLIER one only through a bare item list ("I wore jeans, boots and a
+    // sweater this Friday"), i.e. when it carries no time anchor of its own
+    // ("I wore jeans last week, interview this Friday") and no request clause
+    // sits between it and the weekday ("I wore jeans, suggest a shirt, pants
+    // and shoes to wear this Friday").
     const pos = named.index!;
     // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
     const before = (stops: string) => {
@@ -88,14 +92,28 @@ export function requestedDay(
     // Words that open a new request rather than continue an item list.
     const request =
       /\b(what|which|how|when|where|who|why|i|we|you|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything|for|about)\b/i;
+    // A past clause with its own time anchor describes that time, not the weekday.
+    const anchor = /\b(last|previous|yesterday|ago|this morning|earlier)\b/i;
     if (!modal.test(clause)) {
       let isPast = past.test(clause);
-      if (!isPast && question.includes(",")) {
-        const from =
-          modifier === "this" &&
-          request.test(question.slice(before(".?!;,"), pos))
-            ? pos
-            : before(".?!;");
+      if (
+        !isPast &&
+        question.includes(",") &&
+        !(modifier === "this" && request.test(clause))
+      ) {
+        const start = before(".?!;");
+        let from = start;
+        if (modifier === "this") {
+          // Earlier clauses, split at commas; the weekday's clause is excluded.
+          const lead = question.slice(start, before(".?!;,")).split(",");
+          let verb = lead.length - 1;
+          while (verb >= 0 && !past.test(lead[verb])) verb--;
+          const listed =
+            verb >= 0 &&
+            !anchor.test(lead[verb]) &&
+            !lead.slice(verb + 1).some((c) => request.test(c));
+          if (!listed) from = pos;
+        }
         const sentence = question.slice(from, after(/[.?!;]/));
         isPast = past.test(sentence) && !modal.test(sentence);
       }
