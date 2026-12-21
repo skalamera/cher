@@ -27,6 +27,9 @@ export function bounds(day: string) {
 // Past-tense wearing ("I wore", "I have worn", "was I wearing").
 const past =
   /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
+// First-person declarative past wearing ("I wore", "I was wearing", "I have worn").
+const firstPersonPast =
+  /\bi(?: wore| was wearing|(?: have| had|['’]ve|['’]d)\s+(?:(?:already|just|previously|also|actually)\s+)?worn)\b/i;
 // A hypothetical opener ("if/what if/suppose/say I wore boots, which dress
 // ...") frames a question, not a statement; "if I remember correctly I wore
 // ..." qualifies the memory, not the wearing, and "if it helps, I wore ..."
@@ -35,23 +38,24 @@ const hypothetical =
   /^\s*(?:(?:what\s+)?if(?!\s+(?:it\s+helps|I\s+(?:remember|recall)\s+correctly)\b)|suppose|say)\b/i;
 // Whether the past verb in a question is hypothetical: an opener in its own
 // clause or in any earlier clause of the same sentence ("This Friday,
-// suppose, for the show, I wore boots, which dress fits?"). The clause is
-// located by the caller's first-person trigger ("I wore"), so a third-person
-// "she wore" ahead of it cannot hide the opener; other past forms fall back
-// to the first past clause.
+// suppose, for the show, I wore boots, which dress fits?"). The clauses are
+// located by the first-person past form ("I wore", "I was wearing", "I have
+// worn"), so a third-person "she wore" ahead of them cannot hide the opener;
+// other past forms fall back to the first past clause.
 export const hypotheticalWear = (question: string) => {
-  // When the message states "I wore" anywhere, only sentences holding that
-  // trigger may count: a third-person "what if she wore" elsewhere must not
-  // suppress an explicit record request.
-  const hasMine = /\bi wore\b/i.test(question);
+  // When the message states a first-person past form anywhere, only
+  // sentences holding that form may count: a third-person "what if she wore"
+  // elsewhere must not suppress an explicit record request.
+  const hasMine = firstPersonPast.test(question);
   return question.split(/[.?!;]/).some((sentence) => {
     const clauses = sentence.split(",");
-    const mine = clauses.findIndex((c) => /\bi wore\b/i.test(c));
-    if (hasMine && mine < 0) return false;
-    const verb = mine >= 0 ? mine : clauses.findIndex((c) => past.test(c));
-    return (
-      verb >= 0 && clauses.slice(0, verb + 1).some((c) => hypothetical.test(c))
-    );
+    const opened = (verb: number) =>
+      clauses.slice(0, verb + 1).some((c) => hypothetical.test(c));
+    const mine = clauses.flatMap((c, i) => (firstPersonPast.test(c) ? [i] : []));
+    if (mine.length) return mine.some(opened);
+    if (hasMine) return false;
+    const verb = clauses.findIndex((c) => past.test(c));
+    return verb >= 0 && opened(verb);
   });
 };
 export function requestedDay(
@@ -177,7 +181,7 @@ export function requestedDay(
           const listed =
             verb >= 0 &&
             !(
-              /\bi wore\b/i.test(question.slice(pos, end)) &&
+              firstPersonPast.test(question.slice(pos, end)) &&
               hypotheticalWear(sentence)
             ) &&
             !anchor.test(lead[verb]) &&
@@ -198,10 +202,11 @@ export function requestedDay(
           // Prefer the first supported first-person past form ("I wore",
           // "I was wearing", "I have worn") before the third-person fallback,
           // so a later comparison clause cannot override a direct statement.
-          const mine = tail.findIndex((c) =>
-            /\bi(?: wore| was wearing|(?: have| had|['’][vd]e?)\s+(?:(?:already|just|previously|also|actually)\s+)?worn)\b/i.test(
-              c,
-            ),
+          // A clause with its own time anchor ("I was wearing last week")
+          // describes that time, so it is skipped in favour of a later
+          // unanchored statement ("..., I wore boots").
+          const mine = tail.findIndex(
+            (c) => !anchor.test(c) && firstPersonPast.test(c),
           );
           const told =
             mine >= 0 ? mine : tail.findIndex((c) => past.test(c));

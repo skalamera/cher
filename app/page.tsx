@@ -827,7 +827,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       // hypothetical "what if she wore flats tomorrow?" ahead of "I wore
       // boots Friday." cannot leak its date or items into the record.
       const statements = q
-        .split(/[.?!;]/)
+        .split(/[?!;]|(?<!\d)\.|\.(?!\d)/)
         .filter((sentence) => /\bi wore\b/i.test(sentence))
         .join(". ");
       const recordText = statements || q;
