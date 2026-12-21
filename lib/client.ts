@@ -45,8 +45,8 @@ const hypothetical = new RegExp(
 // ("size 8.5"), which is a decimal point, not a boundary. Shared by the
 // Record sentence filter in app/page.tsx and the tense analysis below.
 export const sentenceStop = /[?!;]|(?<!\d)\.|\.(?!\d)/;
-// Clause stop: a sentence stop or a comma.
-const clauseStop = /[?!;,]|(?<!\d)\.|\.(?!\d)/;
+// Clause stop: a sentence stop, a comma or a newline (the clausesOf model).
+const clauseStop = /[?!;,\n]|(?<!\d)\.|\.(?!\d)/;
 // Clauses of a sentence for the opener scan: split at a comma or newline,
 // and ahead of a conjunction, dash or parenthesis that introduces an opener
 // with no comma of its own ("I wore boots Friday but what if I wore flats
@@ -187,7 +187,10 @@ export function requestedDay(
       const e = question.slice(pos).search(stops);
       return e < 0 ? undefined : pos + e;
     };
-    const clause = question.slice(before(".?!;,"), after(clauseStop));
+    // A clause ends at a newline on both sides of the weekday, as clausesOf
+    // says, so the modal guard and the weekday clause cannot read a verb
+    // from another line ("I wore boots this Friday\nCan you suggest ...").
+    const clause = question.slice(before(".?!;,\n"), after(clauseStop));
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
     // Words that open a new request rather than continue an item list or a
     // plain statement. A bare "for" is a purpose ("for work", "for this
@@ -211,9 +214,11 @@ export function requestedDay(
       s.replace(/\b(fashion|the|a|my|our)\s+show\b/gi, "$1");
     // A past clause with its own time anchor describes that time, not the
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
-    // "last two weeks"), not an item ("my last clean shirt").
+    // "last two weeks"), not an item ("my last clean shirt"), or as the
+    // occasion the clothes were worn to ("to the previous dinner", "to the
+    // last one"), which names an earlier event.
     const anchor = new RegExp(
-      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time|${weekdays.join("|")})|yesterday|ago|this morning|earlier)\\b`,
+      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time|${weekdays.join("|")})|(?:to|at|for)\\s+(?:the|our|my|a|an)\\s+(?:last|previous)\\s+\\w+|yesterday|ago|this morning|earlier)\\b`,
       "i",
     );
     if (!modal.test(clause)) {
@@ -246,7 +251,7 @@ export function requestedDay(
       // ("this Friday - what if I wore flats?") starts a new clause and its
       // verb cannot mark the weekday as past.
       const weekdayClause =
-        question.slice(before(".?!;,"), pos) +
+        question.slice(before(".?!;,\n"), pos) +
         (clausesOf(question.slice(pos, after(clauseStop)))[0] ?? "");
       const clausePast = past.test(weekdayClause);
       let isPast = clausePast && !openedBefore() && !hypotheticalWear(sentence);
@@ -261,7 +266,7 @@ export function requestedDay(
           // Friday?", "Suppose, for the show, I wore ...", "I wore boots but
           // what if I wore flats, this Friday?") makes the list a question,
           // not a statement.
-          const lead = clausesOf(question.slice(start, before(".?!;,")));
+          const lead = clausesOf(question.slice(start, before(".?!;,\n")));
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
           const listed =
@@ -275,6 +280,11 @@ export function requestedDay(
             !lead
               .slice(verb + 1)
               .some((c) => request.test(stripEventShow(c))) &&
+            // A contrast that introduces the weekday itself (", but this
+            // Friday - what if ...") opens a new planning clause, not another
+            // item of the list; a contrast AFTER the weekday ("boots this
+            // Friday but what if ...") leaves the list factual.
+            !/^\s*but\s*$/i.test(question.slice(before(".?!;,\n"), pos)) &&
             !request.test(stripEventShow(weekdayClause));
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
@@ -321,9 +331,23 @@ export function requestedDay(
           // A bare weekday ("..., what if I wore flats, Friday?") belongs to
           // the musing when an opener leads it, so the local scan applies
           // here too; hypotheticalWear alone is false for an unopened
-          // first-person statement earlier in the sentence.
+          // first-person statement earlier in the sentence. The past clause
+          // that describes the weekday is the nearest one under the clausesOf
+          // model: the first after it ("Friday\nI wore boots"), else the last
+          // before it ("I wore jeans, boots on Friday"). As in the "this
+          // <day>" branches, a clause with its own time anchor describes that
+          // time instead ("Job interview Friday\nLast time I wore my grey
+          // suit" asks about the interview ahead).
+          const tail = clausesOf(question.slice(pos, end)).slice(1);
+          const told = tail.findIndex((c) => past.test(c));
+          const lead = clausesOf(question.slice(start, before(".?!;,\n")));
+          let verb = lead.length - 1;
+          while (verb >= 0 && !past.test(lead[verb])) verb--;
+          const describes =
+            told >= 0 ? tail[told] : verb >= 0 ? lead[verb] : "";
           isPast =
             past.test(sentence) &&
+            !anchor.test(describes) &&
             !modal.test(sentence) &&
             !openedBefore() &&
             !hypotheticalWear(sentence);
