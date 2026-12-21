@@ -24,7 +24,7 @@ Settings → Models → API keys accepts Gemini and OpenAI keys for your current
 
 ### Virtual try-on
 
-Set `GEMINI_API_KEY` or `OPENAI_API_KEY` in the private `.env.local` file and restart Clad. In Settings → Models → Virtual try-on, Gemini (Nano Banana 3) is the default. You can switch to OpenAI (Sunburst). Add a full-body front photo in Settings → Profile → Body photos. Choose Try on in Today or Dress me in Closet Studio. The selected provider receives body and item images for generation and review. A mismatch can trigger one additional generation with that same provider. If the reviewer still flags a difference, Clad keeps the second preview with a review note. Try again requests a new generation. Chat consent is separate. Changing the active image provider requires enabling the new selection.
+Set `GEMINI_API_KEY` or `OPENAI_API_KEY` in the private `.env.local` file and restart Clad. In Settings → Models → Virtual try-on, Gemini (Nano Banana 3) is the default. You can switch to OpenAI (Sunburst). Add a full-body front photo in Settings → Profile → Body photos. Choose Try on in Today or Dress me in Closet Studio. The selected provider receives body and item images for generation and review. If generation or review fails, Clad can switch once to the other configured provider for the rest of that try-on. Disable automatic fallback under Models to restrict photos to one provider. A mismatch alone can trigger one additional generation without switching providers. If the reviewer still flags a difference, Clad keeps the second preview with a review note. Try again requests a new generation. Chat consent is separate. Changing the active image provider requires enabling the new selection.
 
 ## Configure a private test instance
 

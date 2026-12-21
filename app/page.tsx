@@ -84,17 +84,18 @@ function Star() {
     </svg>
   );
 }
-function TryOnLoading() {
+function TryOnLoading({ busy }: { busy: string }) {
+  const label = busy.startsWith("Trying ") ? busy : "Generating your full-body try-on…";
   return (
     <div
       className="try-on-loading"
       role="status"
-      aria-label="Generating your full-body try-on"
+      aria-label={label}
     >
       <video autoPlay loop muted playsInline aria-hidden="true">
         <source src="/try-on_animation.mp4" type="video/mp4" />
       </video>
-      <span>Generating your full-body try-on…</span>
+      <span>{label}</span>
     </div>
   );
 }
@@ -355,15 +356,27 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     const cacheKey = previewKey(ids);
     const previous = state.previews[cacheKey];
     if (previous && !retry) return;
-    const generate: AI = demo
-      ? (task, ctx, images) =>
-          api("ai", {
-            provider: imageProvider,
-            task,
-            context: JSON.stringify(ctx),
-            images,
-          })
-      : ai;
+    const backup = imageProvider === "Gemini" ? "OpenAI" : "Gemini";
+    const backupName = backup === "OpenAI" ? "OpenAI Sunburst" : "Gemini";
+    let switched = false;
+    const generate: AI = async (task, ctx, images) => {
+      const request = (fallback?: "auto" | "continue") => {
+        if (!demo && !consented.current) throw Error("AI processing is off.");
+        return api("ai", {
+          provider: imageProvider,
+          task,
+          context: JSON.stringify(ctx),
+          images,
+          fallback,
+        });
+      };
+      if (switched) return request("continue");
+      const result = await request(state.tryOnFallback === false ? undefined : "auto");
+      if (result.retryWith !== backup) return result;
+      switched = true;
+      setBusy("Trying " + backupName + " for this try-on…");
+      return request("continue");
+    };
     const image = await renderLook(
       state,
       ids,
@@ -377,6 +390,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       latest.current.items === state.items
     )
       save({ previews: { ...latest.current.previews, [cacheKey]: image } });
+    if (switched) setMsg("Try-on completed with help from " + backupName + ".");
   }
   const reviewNote = warning && (
     <div className="preview-note" role="status">
@@ -1054,7 +1068,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                         {preview ? (
                           <img src={preview} alt="Your generated try-on" />
                         ) : tryOnBusy ? (
-                          <TryOnLoading />
+                          <TryOnLoading busy={busy} />
                         ) : (
                           !demoLook && (
                             <div className="flat">
@@ -1296,7 +1310,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                   </section>
                   <div className="result">
                     {tryOnBusy ? (
-                      <TryOnLoading />
+                      <TryOnLoading busy={busy} />
                     ) : demoLook || preview ? (
                       <div className={"portrait " + (demoLook ? "model" : "")}>
                         {preview && <img src={preview} alt="Preview" />}
@@ -1861,9 +1875,8 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                         {approvedImages
                           ? "Active provider — " + approvedImages + ". "
                           : ""}
-                        When you request a try-on, Clad sends body photos and
-                        selected pieces to the active provider to generate and
-                        check the image. API charges may apply.
+                        Clad sends body photos and selected pieces to your
+                        preferred provider first for generation and review. API charges may apply.
                       </p>
                       {!(imageChoice === "Gemini" ? s.gemini : s.openai) ? (
                         <p>
@@ -1938,7 +1951,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                           if (
                             !consent ||
                             confirm(
-                              "Send future try-on photos to " + provider + "?",
+                              "Use " + provider + " first for future try-ons?",
                             )
                           )
                             save({ tryOnModel: provider });
@@ -1984,6 +1997,18 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                       )}
                     </>
                   )}
+                  <h3>Try-on fallback</h3>
+                  <p>
+                    If your preferred provider fails, Clad can send your photos
+                    to the other provider for this try-on. The backup requires API access and may incur charges.
+                  </p>
+                  <button
+                    disabled={!!busy}
+                    aria-pressed={d.tryOnFallback !== false}
+                    onClick={() => save({ tryOnFallback: d.tryOnFallback === false })}
+                  >
+                    Automatic fallback {d.tryOnFallback === false ? "off" : "on"}
+                  </button>
                   <ProviderKeys
                     status={s}
                     updated={(next) => {

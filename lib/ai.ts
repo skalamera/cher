@@ -9,6 +9,7 @@ export const requestSchema = z.object({
   task: z.enum(["style", "render", "judge", "identify", "tag"]),
   context: z.string().max(40000),
   images: z.array(photo).max(16),
+  fallback: z.enum(["auto", "continue"]).optional(),
 });
 const prompts = {
   style:
@@ -44,6 +45,8 @@ export function geminiChatError(error: unknown) {
     return "Gemini returned an unexpected reply. Please try again.";
   return "Gemini couldn’t complete the request. Please try again shortly.";
 }
+export class RefusedImage extends Error {}
+
 async function post(
   url: string,
   headers: Record<string, string>,
@@ -56,7 +59,14 @@ async function post(
     cache: "no-store",
     signal: AbortSignal.timeout(150000),
   });
-  if (!r.ok) throw new ProviderError(r.status);
+  if (!r.ok) {
+    if (r.status === 400 || r.status === 403 || r.status === 422) {
+      const detail = await r.text();
+      if (/safety|moderation|content.policy|policy.violation|blocked|prohibited/i.test(detail))
+        throw new RefusedImage();
+    }
+    throw new ProviderError(r.status);
+  }
   return r.json();
 }
 export async function runAI(
@@ -118,6 +128,8 @@ export async function runAI(
         ],
       }),
     );
+    if (r.choices[0].message.refusal || r.choices[0].finish_reason === "content_filter")
+      throw new RefusedImage();
     out = r.choices[0].message.content;
   } else {
     const model = render
@@ -147,7 +159,13 @@ export async function runAI(
           : { responseMimeType: "application/json" },
       }),
     );
+    const reason = r.candidates?.[0]?.finishReason;
+    if (r.promptFeedback?.blockReason || /SAFETY|PROHIBITED|BLOCKLIST|RECITATION|SPII|IMAGE_OTHER/.test(reason ?? ""))
+      throw new RefusedImage();
     const result = r.candidates[0].content.parts;
+    if (render && !result.some((part: { inlineData?: unknown }) => part.inlineData) &&
+        result.some((part: { text?: string }) => /can[’']t|cannot|unable to|not able to|policy|safety/i.test(part.text ?? "")))
+      throw new RefusedImage();
     if (render) {
       const p = result.find(
         (p: { inlineData?: unknown }) => p.inlineData,

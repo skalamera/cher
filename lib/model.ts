@@ -21,6 +21,7 @@ export const schema = z.object({
     .regex(/^\d{0,3}$/)
     .optional(),
   gender: z.string().max(80).optional(),
+  tryOnFallback: z.boolean().optional(),
   tryOnModel: z.enum(["Gemini", "OpenAI"]).optional(),
   name: z.string(),
   provider: z.enum(["OpenAI", "Gemini"]),

@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import {
-  ProviderError,
+  RefusedImage,
   geminiChatError,
   requestSchema,
   runAI,
@@ -28,6 +28,36 @@ const scope = {
   calendar: "https://www.googleapis.com/auth/calendar.events.readonly",
   gmail: "https://www.googleapis.com/auth/gmail.readonly",
 };
+type Job = Parameters<typeof runAI>[0];
+async function tryOn(
+  job: Job,
+  credentials: ReturnType<typeof providerKeys>,
+  record?: (provider: Job["provider"]) => Promise<unknown>,
+) {
+  const other = job.provider === "Gemini" ? "OpenAI" : "Gemini";
+  const available = credentials.status();
+  const canSwitch = job.fallback && (other === "Gemini" ? available.gemini : available.openai);
+  const useBackup = job.fallback === "continue";
+  if (useBackup && !canSwitch)
+    return json({ error: "The backup provider is no longer available." }, 503);
+  const provider = useBackup ? other : job.provider;
+  await record?.(provider);
+  try {
+    const result = await runAI({ ...job, provider }, credentials.keys[provider]);
+    return json({ ...result, provider });
+  } catch (error) {
+    if (error instanceof RefusedImage)
+      return json({ error: "The provider declined this try-on. Try different photos." }, 422);
+    if (!useBackup && canSwitch)
+      return json({ retryWith: other });
+    return json({
+      error: useBackup
+        ? "Neither provider could finish this try-on. Please try again later."
+        : provider + " couldn’t finish this try-on. Check model access and quota.",
+    }, 502);
+  }
+}
+
 async function route(req: NextRequest) {
   const path = req.nextUrl.pathname.slice(5),
     session = hash(req.cookies.get("cher")?.value);
@@ -144,32 +174,14 @@ async function route(req: NextRequest) {
       images.length < (task === "render" ? 2 : 3)
     )
       return deny();
+    if (task === "render" || task === "judge") return tryOn(job.data, credentials);
     try {
       return json(await runAI(job.data, credentials.keys[provider]));
     } catch (error) {
       if (task === "tag")
         return json({ error: "Couldn’t identify this piece." }, 502);
       if (task === "style") return json({ error: geminiChatError(error) }, 502);
-      const status = error instanceof ProviderError ? error.status : 0;
-      const reason =
-        status === 429
-          ? "Rate or quota limit reached."
-          : status === 404
-            ? "Model unavailable."
-            : status === 401 || status === 403
-              ? "Check your API key and model access."
-              : "Please try again.";
-      return json(
-        {
-          error:
-            provider +
-            " couldn’t " +
-            (task === "render" ? "generate" : "verify") +
-            " this try-on. " +
-            reason,
-        },
-        502,
-      );
+      return deny();
     }
   }
   const callback = base + "/api/callback";
@@ -432,10 +444,13 @@ async function route(req: NextRequest) {
         job.images.length !== 1)
     )
       return deny();
-    await db.query(
+    const record = (provider: Job["provider"]) => db.query(
       "insert into usage(day,provider,task) values(current_date,$1,$2) on conflict(day,provider,task) do update set calls=usage.calls+1",
-      [job.provider, job.task],
+      [provider, job.task],
     );
+    if (job.task === "render" || job.task === "judge")
+      return tryOn(job, credentials, record);
+    await record(job.provider);
     return json(await runAI(job, credentials.keys[job.provider]));
   }
   return deny();
