@@ -70,7 +70,9 @@ const clausesOf = (sentence: string) => {
     start = run.index;
   }
   parts.push(sentence.slice(start));
-  return parts.join(",").split(/[,\n]/).filter(Boolean);
+  // Whitespace-only pieces (", \n") are dropped too, so positional rules
+  // over the clause list ("the clause after the weekday") see no ghost.
+  return parts.join(",").split(/[,\n]/).filter((c) => c.trim());
 };
 // Whether the past verb in a question is hypothetical: an opener in its own
 // clause or in any earlier clause of the same sentence ("This Friday,
@@ -116,6 +118,15 @@ export function recordStatement(sentence: string) {
   const clauses = clausesOf(sentence);
   const opener = clauses.findIndex((c) => hypothetical.test(c));
   const fact = opener < 0 ? sentence : clauses.slice(0, opener).join(",");
+  // A contrasted weekday followed by a contracted future (", but Friday,
+  // it'll be too cold") is a planning clause (see `contrasted` in
+  // requestedDay), not part of the fact: the record keeps the clauses ahead
+  // of it so the planning day cannot date the past wear.
+  const prior = fact.split(
+    /[,\n]\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s*[,\n][^,\n]*['’]ll\b/i,
+    1,
+  )[0];
+  if (/\bi wore\b/i.test(prior)) return prior;
   return /\bi wore\b/i.test(fact) ? fact : "";
 }
 export function requestedDay(
@@ -219,7 +230,12 @@ export function requestedDay(
         // The full event name folds first, so "the show and tell" cannot
         // lose "the show" and leave "tell" behind as a cue.
         .replace(/\bshow\s+and\s+tell\b/gi, "showandtell")
-        .replace(/\b(fashion|the|a|my|our)\s+show\b/gi, "$1")
+        // A weekday-qualified or possessive event ("the Friday show",
+        // "Friday's show") is the same noun.
+        .replace(
+          /\b(fashion|(?:(?:the|a|my|our)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)['’]s|(?:the|a|my|our)(?:\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))?)\s+show\b/gi,
+          "$1",
+        )
         .replace(
           /\b(here|this|that|it)(?:['’]s|\s+(?:is|was))\s+what\b/gi,
           "$1",
@@ -427,15 +443,19 @@ export function requestedDay(
           // Friday, I wore jeans", "I need an outfit for Friday, like the
           // dress she wore", "What about Friday, I wore jeans all week?"):
           // the tail excludes that clause, so no other scan can see it. A
-          // subordinator leading the clause ("When I got home Friday, I
-          // wore") or the bare noun "outfit" ("Outfit Friday, I wore jeans",
-          // "For my Friday outfit, I wore boots") describes the day rather
-          // than asking about it, so neither counts here.
-          const bareCue = new RegExp(`\\b(${cue.replace("|outfit", "")})\\b`, "i");
-          const weekdayCues = stripNonCues(weekdayClause).replace(
-            /^\s*(?:when|where|while|after|before)\b/i,
-            "",
-          );
+          // Only a request FRAMING counts: an imperative lead ("Suggest ...
+          // for Friday"), "I/we need|want a|an|some|something", a question
+          // lead ("What about Friday", "Which coat for Friday", not "what I
+          // wore"), "any ideas"/"options", or "for <day> suggest". A
+          // declarative use of a cue word ("I think Friday", "Something came
+          // up Friday", "Who knew Friday", "the art show on Friday"), a
+          // subordinator anywhere in the clause ("When I got home Friday",
+          // "Then when I got home Friday", "On Friday when I got home") or
+          // the bare noun "outfit" ("Outfit Friday, I wore jeans") describes
+          // the day rather than asking about it, so none of them count here.
+          const bareCue =
+            /^\s*(?:(?:and|so|then|now|ok|okay|also)[,\s]+)*(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|(?:(?:i|we)\s+)?(?:need|want)\s+(?:an?|some|something)\b|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|(?:any\s+)?(?:ideas?|options?)\b|for\s+\w+\s+(?:suggest|recommend)\b)/i;
+          const weekdayCues = stripNonCues(weekdayClause);
           const tailDirect =
             tailPast >= 0 &&
             !anchor.test(tail[tailPast]) &&
@@ -452,9 +472,16 @@ export function requestedDay(
                 ),
               ),
             );
+          // The request framing in the weekday clause vetoes the earlier
+          // clause too ("I wore jeans, I need an outfit for Friday", "I wore
+          // jeans, what about Friday?"), as `listed` does in the "this <day>"
+          // arm.
           const described =
             tailDirect ||
-            (!contrasted && verb >= 0 && !anchor.test(lead[verb]));
+            (!contrasted &&
+              !bareCue.test(weekdayCues) &&
+              verb >= 0 &&
+              !anchor.test(lead[verb]));
           isPast =
             past.test(sentence) &&
             described &&
