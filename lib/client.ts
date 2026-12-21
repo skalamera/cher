@@ -54,13 +54,24 @@ const clauseStop = /[?!;,]|(?<!\d)\.|\.(?!\d)/;
 // test above sees it. Shared by hypotheticalWear and recordStatement so the
 // Record gate and the record text agree on where the musing begins. A comma
 // right ahead of such an opener (", but what if") leaves no clause between
-// the two splits; the empty piece is dropped.
-const clauseSplit = new RegExp(
-  String.raw`[,\n]|\s*(?=${openerLead}+${openerWord})`,
-  "i",
-);
-const clausesOf = (sentence: string) =>
-  sentence.split(clauseSplit).filter(Boolean);
+// the two splits; the empty piece is dropped. Each run of lead tokens is
+// consumed once and the opener tested at its end with a sticky match: a
+// lookahead split (`\s*(?=lead+opener)`) would retry the run from every
+// index, so a pasted divider line ("----") made the parse quadratic.
+const leadRun = new RegExp(`${openerLead}+`, "gi");
+const opening = new RegExp(openerWord, "iy");
+const clausesOf = (sentence: string) => {
+  const parts: string[] = [];
+  let start = 0;
+  for (const run of sentence.matchAll(leadRun)) {
+    opening.lastIndex = run.index + run[0].length;
+    if (!opening.test(sentence)) continue;
+    parts.push(sentence.slice(start, run.index).trimEnd());
+    start = run.index;
+  }
+  parts.push(sentence.slice(start));
+  return parts.join(",").split(/[,\n]/).filter(Boolean);
+};
 // Whether the past verb in a question is hypothetical: an opener in its own
 // clause or in any earlier clause of the same sentence ("This Friday,
 // suppose, for the show, I wore boots, which dress fits?"). The clauses are
@@ -213,31 +224,34 @@ export function requestedDay(
       const start = before(".?!;");
       const end = after(sentenceStop);
       const sentence = question.slice(start, end);
-      // The hypothetical test is scoped to the clauses from the sentence
-      // start through the weekday clause; a past weekday clause that is
-      // hypothetical never falls through into the multi-clause branches.
-      // Every branch also honours the sentence-wide first-person contract of
-      // hypotheticalWear. The raw question reaches here for planning (the
-      // weather and calendar day of the AI reply), so a musing's weekday
-      // points ahead even after an unopened statement ("I wore boots last
-      // week, what if I wore flats for my meeting this Friday?"). The Record
-      // day is taken from recordStatement's factual prefix, which never
-      // holds an opener, so the local scan cannot move a record forward.
+      // The hypothetical test is scoped to the clauses (clausesOf, the same
+      // model as hypotheticalWear and recordStatement) from the sentence
+      // start through the weekday itself, so a conjunction, dash, parenthesis
+      // or newline lead counts ("I wore boots last week but what if I wore
+      // flats this Friday?") while a musing AFTER a factual weekday ("I wore
+      // boots Friday but what if I wore flats?") cannot move it forward; a
+      // past weekday clause that is hypothetical never falls through into
+      // the multi-clause branches. Every branch also honours the
+      // sentence-wide first-person contract of hypotheticalWear. The raw
+      // question reaches here for planning (the weather and calendar day of
+      // the AI reply), so a musing's weekday points ahead even after an
+      // unopened statement ("I wore boots last week, what if I wore flats
+      // for my meeting this Friday?"). The Record day is taken from
+      // recordStatement's factual prefix, which never holds an opener, so
+      // the local scan cannot move a record forward.
+      const openedBefore = () =>
+        clausesOf(question.slice(start, pos)).some((c) => hypothetical.test(c));
       const clausePast = past.test(clause);
-      let isPast =
-        clausePast &&
-        !question
-          .slice(start, after(clauseStop))
-          .split(",")
-          .some((c) => hypothetical.test(c)) &&
-        !hypotheticalWear(sentence);
+      let isPast = clausePast && !openedBefore() && !hypotheticalWear(sentence);
       if (!clausePast && question.includes(",")) {
         if (modifier === "this") {
-          // Earlier clauses, split at commas; the weekday's clause is excluded.
-          // A hypothetical opener at or ahead of the past verb ("Suppose I
-          // wore boots, jacket this Friday?", "Suppose, for the show, I wore
-          // ...") makes the list a question, not a statement.
-          const lead = question.slice(start, before(".?!;,")).split(",");
+          // Earlier clauses (clausesOf, so a conjunction or dash lead splits
+          // too); the weekday's clause is excluded. A hypothetical opener at
+          // or ahead of the past verb ("Suppose I wore boots, jacket this
+          // Friday?", "Suppose, for the show, I wore ...", "I wore boots but
+          // what if I wore flats, this Friday?") makes the list a question,
+          // not a statement.
+          const lead = clausesOf(question.slice(start, before(".?!;,")));
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
           const listed =
@@ -285,11 +299,8 @@ export function requestedDay(
             !cued.test(stripEventShow(clause)) &&
             !anchor.test(tail[told]) &&
             !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&
-            !question
-              .slice(start, pos)
-              .split(",")
-              .concat(tail.slice(0, told + 1))
-              .some((c) => hypothetical.test(c)) &&
+            !openedBefore() &&
+            !tail.slice(0, told + 1).some((c) => hypothetical.test(c)) &&
             !asked.test(
               stripEventShow(tail[told].slice(0, tail[told].search(past))),
             );
@@ -297,9 +308,14 @@ export function requestedDay(
             (listed || direct) &&
             !modal.test(question.slice(listed ? start : pos, end));
         } else {
+          // A bare weekday ("..., what if I wore flats, Friday?") belongs to
+          // the musing when an opener leads it, so the local scan applies
+          // here too; hypotheticalWear alone is false for an unopened
+          // first-person statement earlier in the sentence.
           isPast =
             past.test(sentence) &&
             !modal.test(sentence) &&
+            !openedBefore() &&
             !hypotheticalWear(sentence);
         }
       }

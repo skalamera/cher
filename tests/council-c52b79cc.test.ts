@@ -61,11 +61,16 @@ test("CRIT-183: requestedDay branches agree with hypotheticalWear", () => {
   for (const q of [
     "This Friday, I was wearing boots, what if I wore flats?",
     "I was wearing boots this Friday, what if I wore flats?",
-    "I was wearing boots, what if I wore flats, Friday?",
   ]) {
     assert.equal(hypotheticalWear(q), false, q);
     assert.equal(requestedDay(q, MON), "2026-12-18", q);
   }
+  // A bare weekday after the opened musing belongs to the musing: the gate
+  // stays closed, but the raw question's planning day points ahead (CRIT-188
+  // contract, extended to the bare-weekday branch by CRIT-191/193).
+  const bare = "I was wearing boots, what if I wore flats, Friday?";
+  assert.equal(hypotheticalWear(bare), false);
+  assert.equal(requestedDay(bare, MON), "2026-12-25");
   // A past weekday clause whose only first-person clause is opened defers
   // to the sentence-wide contract in the clausePast branch too.
   const q = "This Friday she wore flats, suppose I wore boots?";

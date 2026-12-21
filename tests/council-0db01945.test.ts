@@ -56,10 +56,12 @@ test("CRIT-176/CRIT-179: every first-person clause is considered, and an unopene
   // CRIT-179 (session c52b79cc) narrowed the CRIT-176 rule: a sentence is
   // hypothetical only when EVERY first-person past clause is opened. An
   // unopened "I was wearing boots" ahead of the musing is a statement, so
-  // this input is no longer hypothetical and its Friday is the past one.
+  // this input is no longer hypothetical. Its bare "Friday" belongs to the
+  // opened musing, so the planning day of the raw question points ahead
+  // (CRIT-188 contract; CRIT-191/193 extended it to the bare-weekday branch).
   const q = "I was wearing boots, what if I wore flats, Friday?";
   assert.equal(hypotheticalWear(q), false);
-  assert.equal(requestedDay(q, MON), "2026-12-18");
+  assert.equal(requestedDay(q, MON), "2026-12-25");
   // Openers still reach every later first-person clause.
   const all = "Suppose I was wearing boots, what if I wore flats, Friday?";
   assert.equal(hypotheticalWear(all), true);
@@ -68,7 +70,10 @@ test("CRIT-176/CRIT-179: every first-person clause is considered, and an unopene
 
 test("CRIT-173 guard: a later third-person comparison does not override the statement", () => {
   assert.equal(
-    requestedDay("This Friday, I was wearing boots, nicer than what she wore", MON),
+    requestedDay(
+      "This Friday, I was wearing boots, nicer than what she wore",
+      MON,
+    ),
     "2026-12-18",
   );
 });
