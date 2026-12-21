@@ -27,18 +27,23 @@ export function bounds(day: string) {
 // Past-tense wearing ("I wore", "I have worn", "was I wearing").
 const past =
   /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
-// A hypothetical opener ("if/suppose/say I wore boots, which dress ...")
-// frames a question, not a statement; "if I remember correctly I wore ..."
-// qualifies the memory, not the wearing.
+// A hypothetical opener ("if/what if/suppose/say I wore boots, which dress
+// ...") frames a question, not a statement; "if I remember correctly I wore
+// ..." qualifies the memory, not the wearing, and "if it helps, I wore ..."
+// is a courtesy, not a condition.
 const hypothetical =
-  /^\s*(?:if(?!\s+I\s+(?:remember|recall)\s+correctly\b)|suppose|say)\b/i;
+  /^\s*(?:(?:what\s+)?if(?!\s+(?:it\s+helps|I\s+(?:remember|recall)\s+correctly)\b)|suppose|say)\b/i;
 // Whether the past verb in a question is hypothetical: an opener in its own
 // clause or in any earlier clause of the same sentence ("This Friday,
-// suppose, for the show, I wore boots, which dress fits?").
+// suppose, for the show, I wore boots, which dress fits?"). The clause is
+// located by the caller's first-person trigger ("I wore"), so a third-person
+// "she wore" ahead of it cannot hide the opener; other past forms fall back
+// to the first past clause.
 export const hypotheticalWear = (question: string) =>
   question.split(/[.?!;]/).some((sentence) => {
     const clauses = sentence.split(",");
-    const verb = clauses.findIndex((c) => past.test(c));
+    const mine = clauses.findIndex((c) => /\bi wore\b/i.test(c));
+    const verb = mine >= 0 ? mine : clauses.findIndex((c) => past.test(c));
     return (
       verb >= 0 && clauses.slice(0, verb + 1).some((c) => hypothetical.test(c))
     );
@@ -137,10 +142,15 @@ export function requestedDay(
       "i",
     );
     if (!modal.test(clause)) {
-      let isPast = past.test(clause);
+      // A hypothetical opener at or ahead of the past verb in this sentence
+      // ("Suppose I wore boots this Friday, which dress fits?", "Friday,
+      // suppose I wore boots, ...") asks about the day ahead, whichever
+      // clause holds the weekday.
+      const start = before(".?!;");
+      const end = after(/[.?!;]/);
+      const sentence = question.slice(start, end);
+      let isPast = past.test(clause) && !hypotheticalWear(sentence);
       if (!isPast && question.includes(",")) {
-        const start = before(".?!;");
-        const end = after(/[.?!;]/);
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
           // A hypothetical opener at or ahead of the past verb ("Suppose I
@@ -184,8 +194,10 @@ export function requestedDay(
             (listed || direct) &&
             !modal.test(question.slice(listed ? start : pos, end));
         } else {
-          const sentence = question.slice(start, end);
-          isPast = past.test(sentence) && !modal.test(sentence);
+          isPast =
+            past.test(sentence) &&
+            !modal.test(sentence) &&
+            !hypotheticalWear(sentence);
         }
       }
       if (isPast && offset) offset -= 7;
