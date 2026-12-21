@@ -57,6 +57,8 @@ import {
   requestedDay,
   needsContext,
   rememberable,
+  wornLookupDay,
+  chatHistory,
 } from "../lib/client";
 import { profileReply } from "../lib/profile";
 import { Weather } from "./weather";
@@ -732,6 +734,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     response: string,
     ids?: string[],
     localOnly = false,
+    external = false,
   ) {
     const chats = latest.current.chats,
       thread = chats.find((c) => c.id === chat) || {
@@ -744,7 +747,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       messages: [
         ...thread.messages,
         { user: true, text: q, localOnly },
-        { user: false, text: response, ids, localOnly },
+        { user: false, text: response, ids, localOnly, external },
       ],
     };
     save({ chats: [next, ...chats.filter((c) => c.id !== next.id)] });
@@ -759,25 +762,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     setShowMenu(false);
     let dayQ = requestedDay(q);
     if (/what (did i wear|was i wearing)/i.test(q)) {
-      const named = q.match(
-        /sunday|monday|tuesday|wednesday|thursday|friday|saturday/i,
-      );
-      if (named) {
-        const offset =
-          (new Date().getDay() -
-            [
-              "sunday",
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday",
-              "saturday",
-            ].indexOf(named[0].toLowerCase()) +
-            7) %
-          7;
-        dayQ = date(-(offset || 7));
-      }
+      dayQ = wornLookupDay(q);
       const outfits = d.worn.filter((a) => a.day === dayQ);
       answer(
         q,
@@ -866,6 +851,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         needsContext(q)
           ? await context(d, dayQ, demo)
           : { weather: "", events: [] };
+      const history = chatHistory(current?.messages);
       const r = await style(
         d,
         q,
@@ -881,13 +867,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
           : ai,
         ctx,
         selected,
-        current?.messages
-          .filter((m) => !m.localOnly)
-          .slice(-2)
-          .map((m) => m.text),
+        history.map((m) => m.text),
       );
-      if (rememberable(q, r.memory, ctx)) note(r.memory, "Chat");
-      answer(q, r.text, r.looks[0]);
+      if (rememberable(q, r.memory, ctx, history)) note(r.memory, "Chat");
+      answer(q, r.text, r.looks[0], false, ctx.events.length > 0);
       if (r.wear.length)
         log(
           lookup(d.items, r.wear).map((i) => i.id),

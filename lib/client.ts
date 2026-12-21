@@ -52,13 +52,22 @@ export function requestedDay(question: string, now = new Date()) {
   else if (modifier === "next") {
     if (offset === 0) offset = 7;
   } else if (
-    /\b(wore|worn|was wearing|did i wear)\b/i.test(question) &&
-    !/\b(should|will|shall|going to|plan)\b/i.test(question)
+    /\b(wore|(?:have|has|had|'ve|'d|was|were)\s+worn|was (?:i )?wearing|did i wear)\b/i.test(
+      question,
+    ) &&
+    !/\b(should|will|shall|going to|plan|can|could|may)\b/i.test(question)
   )
     // Past-tense statements mean the most recent occurrence, including today.
     offset = offset ? offset - 7 : 0;
   return date(offset, now);
 }
+// Day for "what did I wear / was I wearing <day>?" lookups.
+export const wornLookupDay = (question: string, now = new Date()) =>
+  requestedDay(question, now);
+// The recent turns replayed to the model as conversation history.
+export const chatHistory = (
+  messages: { text: string; localOnly?: boolean; external?: boolean }[] = [],
+) => messages.filter((m) => !m.localOnly).slice(-2);
 export const needsContext = (question: string) =>
   /weather|wear|outfit|meeting|event|\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
     question,
@@ -67,8 +76,14 @@ export const rememberable = (
   question: string,
   memory: string,
   ctx: { events: unknown[] },
-  // Event titles are third-party text; never persist model output that saw them.
-) => !!memory && !ctx.events.length && /\b(i|my|remember)\b/i.test(question);
+  history: { external?: boolean }[] = [],
+  // Event titles are third-party text; never persist model output that saw them,
+  // this turn or through a replayed reply that was built from them.
+) =>
+  !!memory &&
+  !ctx.events.length &&
+  !history.some((m) => m.external) &&
+  /\b(i|my|remember)\b/i.test(question);
 export async function deviceCity(position?: GeolocationPosition) {
   if (typeof navigator === "undefined" || !navigator.geolocation) return "";
   try {
@@ -208,9 +223,13 @@ export function relevant(d: Data, text: string) {
     ).length;
   const scores = new Map(d.items.map((i) => [i, score(i)] as const));
   const sorted = [...d.items].sort((a, b) => scores.get(b)! - scores.get(a)!);
-  return sorted.filter(
-    (i, n) => sorted.slice(0, n).filter((a) => a.cat === i.cat).length < 5,
-  );
+  const counts = new Map<string, number>();
+  return sorted.filter((i) => {
+    const cat = i.cat;
+    const n = counts.get(cat) || 0;
+    counts.set(cat, n + 1);
+    return n < 5;
+  });
 }
 export async function style(
   d: Data,

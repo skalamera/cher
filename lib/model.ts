@@ -57,6 +57,8 @@ export const schema = z.object({
           text: z.string(),
           ids: ids.optional(),
           localOnly: z.boolean().optional(),
+          // Reply was generated from third-party event data.
+          external: z.boolean().optional(),
         }),
       ),
     }),
