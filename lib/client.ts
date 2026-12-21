@@ -51,22 +51,30 @@ export function requestedDay(
   const modifier = named[1]?.toLowerCase();
   const target = weekdays.indexOf(named[2].toLowerCase());
   let offset = (target - now.getDay() + 7) % 7;
-  // Judge tense only in the clause that holds the weekday.
+  // Judge tense in the clause that holds the weekday; a clause with no verb
+  // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its sentence.
   const pos = named.index!;
-  const start = question.slice(0, pos).search(/[^.?!;,]*$/);
-  const end = question.slice(pos).search(/[.?!;,]/);
-  const clause = question.slice(start, end < 0 ? undefined : pos + end);
+  // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
+  const before = (stops: string) => {
+    let i = pos;
+    while (i && !stops.includes(question[i - 1])) i--;
+    return i;
+  };
+  const after = (stops: RegExp) => {
+    const e = question.slice(pos).search(stops);
+    return e < 0 ? undefined : pos + e;
+  };
+  const clause = question.slice(before(".?!;,"), after(/[.?!;,]/));
+  const sentence = question.slice(before(".?!;"), after(/[.?!;]/));
+  const past =
+    /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
+  const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
+  const scope = past.test(clause) || modal.test(clause) ? clause : sentence;
   if (modifier === "last" || modifier === "previous")
     offset = offset ? offset - 7 : -7;
   else if (modifier === "next") {
     if (offset === 0) offset = 7;
-  } else if (
-    pastDefault ||
-    (/\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i.test(
-      clause,
-    ) &&
-      !/\b(should|will|shall|going to|plan|can|could|may)\b/i.test(clause))
-  )
+  } else if (pastDefault || (past.test(scope) && !modal.test(scope)))
     // Past-tense statements mean the most recent occurrence, including today.
     offset = offset ? offset - 7 : 0;
   return date(offset, now);
