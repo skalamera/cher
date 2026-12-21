@@ -24,7 +24,11 @@ export function bounds(day: string) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
-export function requestedDay(question: string, now = new Date()) {
+export function requestedDay(
+  question: string,
+  now = new Date(),
+  pastDefault = false,
+) {
   const explicit = question.match(/\b\d{4}-\d\d-\d\d\b/)?.[0];
   if (explicit) return explicit;
   const ago = question.match(/(\d+) days? ago/i);
@@ -47,15 +51,21 @@ export function requestedDay(question: string, now = new Date()) {
   const modifier = named[1]?.toLowerCase();
   const target = weekdays.indexOf(named[2].toLowerCase());
   let offset = (target - now.getDay() + 7) % 7;
+  // Judge tense only in the clause that holds the weekday.
+  const pos = named.index!;
+  const start = question.slice(0, pos).search(/[^.?!;,]*$/);
+  const end = question.slice(pos).search(/[.?!;,]/);
+  const clause = question.slice(start, end < 0 ? undefined : pos + end);
   if (modifier === "last" || modifier === "previous")
     offset = offset ? offset - 7 : -7;
   else if (modifier === "next") {
     if (offset === 0) offset = 7;
   } else if (
-    /\b(wore|(?:have|has|had|'ve|'d|was|were)\s+worn|was (?:i )?wearing|did i wear)\b/i.test(
-      question,
+    pastDefault ||
+    (/\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i.test(
+      clause,
     ) &&
-    !/\b(should|will|shall|going to|plan|can|could|may)\b/i.test(question)
+      !/\b(should|will|shall|going to|plan|can|could|may)\b/i.test(clause))
   )
     // Past-tense statements mean the most recent occurrence, including today.
     offset = offset ? offset - 7 : 0;
@@ -63,11 +73,16 @@ export function requestedDay(question: string, now = new Date()) {
 }
 // Day for "what did I wear / was I wearing <day>?" lookups.
 export const wornLookupDay = (question: string, now = new Date()) =>
-  requestedDay(question, now);
+  requestedDay(question, now, true);
 // The recent turns replayed to the model as conversation history.
 export const chatHistory = (
   messages: { text: string; localOnly?: boolean; external?: boolean }[] = [],
 ) => messages.filter((m) => !m.localOnly).slice(-2);
+// Whether a reply must be stored as derived from third-party event data.
+export const replyExternal = (
+  ctx: { events: unknown[] },
+  history: { external?: boolean }[] = [],
+) => ctx.events.length > 0 || history.some((m) => m.external);
 export const needsContext = (question: string) =>
   /weather|wear|outfit|meeting|event|\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
     question,

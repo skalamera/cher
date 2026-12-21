@@ -59,6 +59,7 @@ import {
   rememberable,
   wornLookupDay,
   chatHistory,
+  replyExternal,
 } from "../lib/client";
 import { profileReply } from "../lib/profile";
 import { Weather } from "./weather";
@@ -870,7 +871,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         history.map((m) => m.text),
       );
       if (rememberable(q, r.memory, ctx, history)) note(r.memory, "Chat");
-      answer(q, r.text, r.looks[0], false, ctx.events.length > 0);
+      answer(q, r.text, r.looks[0], false, replyExternal(ctx, history));
       if (r.wear.length)
         log(
           lookup(d.items, r.wear).map((i) => i.id),
