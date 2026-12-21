@@ -35,16 +35,23 @@ test("CRIT-184: Record items and day come from the factual prefix only", () => {
 });
 
 test("CRIT-185/187: an open Record gate never writes a past outfit to a future day", () => {
+  // The record day comes from the factual prefix (what log() receives); the
+  // raw question keeps its planning reading for the AI reply (CRIT-188).
   for (const q of [
     "I wore boots, what if I wore flats Friday?",
     "I wore boots, what if I wore flats this Friday?",
     "I wore boots, what if I had worn loafers Friday?",
-    "I was wearing boots, what if I wore flats Friday?",
     "I wore boots, suppose I was wearing loafers this Friday?",
   ]) {
     assert.equal(hypotheticalWear(q), false, q);
-    assert.equal(requestedDay(q, MON), "2026-12-18", q);
+    assert.equal(recordText(q), "I wore boots", q);
+    assert.equal(requestedDay(recordText(q), MON), "2026-12-21", q);
+    assert.equal(requestedDay(q, MON), "2026-12-25", q);
   }
+  // The only literal "I wore" is the musing: the gate stays closed.
+  const musing = "I was wearing boots, what if I wore flats Friday?";
+  assert.equal(recordText(musing), "");
+  assert.equal(requestedDay(musing, MON), "2026-12-25");
   // A verbless "this Friday" after the musing belongs to the musing; the
   // record (built from the factual prefix) never lands on a future day.
   for (const q of [

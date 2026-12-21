@@ -840,8 +840,6 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length > 2);
-      const pin = relevant(d, q)[0],
-        ids = combos(d.items, pin)[0];
       // A hypothetical "suppose/if/say I wore boots, which dress fits?" asks
       // for a suggestion; only a real statement (a literal "I wore" ahead of
       // any opener) opens Record outfit.
@@ -853,6 +851,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         return;
       }
 
+      // Ranked only for the suggestion reply; the Record path above never
+      // reads these.
+      const pin = relevant(d, q)[0],
+        ids = combos(d.items, pin)[0];
       answer(
         q,
         "Local suggestion • " +
