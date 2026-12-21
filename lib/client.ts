@@ -216,9 +216,12 @@ export function requestedDay(
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
     // "last two weeks"), not an item ("my last clean shirt"), or as the
     // occasion the clothes were worn to ("to the previous dinner", "to the
-    // last one"), which names an earlier event.
+    // last one"), which names an earlier event. Idioms that modify the
+    // wearing itself ("at the last minute", "for the last time") and
+    // durations within the day ("for the last 30 minutes of my shift") name
+    // no earlier event.
     const anchor = new RegExp(
-      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time|${weekdays.join("|")})|(?:to|at|for)\\s+(?:the|our|my|a|an)\\s+(?:last|previous)\\s+\\w+|yesterday|ago|this morning|earlier)\\b`,
+      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time(?<!\\bfor\\s+the\\s+(?:last|previous)\\s+time)|${weekdays.join("|")})|(?:to|at|for)\\s+(?:the|our|my|a|an)\\s+(?:last|previous)\\s+(?!(?:minute|second|moment|time)\\b|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|few|several)\\s+(?:seconds?|minutes?|hours?)\\b)\\w+|yesterday|ago|this morning|earlier)\\b`,
       "i",
     );
     if (!modal.test(clause)) {
@@ -259,6 +262,21 @@ export function requestedDay(
       // tense test, so a newline splits a clause here too ("Friday\nI wore
       // boots"): gate on either separator, not the comma alone.
       if (!clausePast && /[,\n]/.test(question)) {
+        // A contrast that introduces the weekday itself (", but this Friday -
+        // what if ...", ", but on this Friday ...", ", but Friday ...") opens
+        // a new planning clause, not another item of the list, when a request
+        // or hypothetical follows the weekday; "I wore boots, but this Friday
+        // only" restricts the fact and stays a statement. A contrast AFTER
+        // the weekday ("boots this Friday but what if ...") leaves the list
+        // factual. Shared by both arms so "this Friday" and a bare "Friday"
+        // read the same sentence alike.
+        const contrasted =
+          /^\s*but(?:\s+on)?\s*$/i.test(
+            question.slice(before(".?!;,\n"), pos),
+          ) &&
+          clausesOf(question.slice(pos, end)).some(
+            (c) => asked.test(stripEventShow(c)) || hypothetical.test(c),
+          );
         if (modifier === "this") {
           // Earlier clauses (clausesOf, so a conjunction or dash lead splits
           // too); the weekday's clause is excluded. A hypothetical opener at
@@ -280,11 +298,7 @@ export function requestedDay(
             !lead
               .slice(verb + 1)
               .some((c) => request.test(stripEventShow(c))) &&
-            // A contrast that introduces the weekday itself (", but this
-            // Friday - what if ...") opens a new planning clause, not another
-            // item of the list; a contrast AFTER the weekday ("boots this
-            // Friday but what if ...") leaves the list factual.
-            !/^\s*but\s*$/i.test(question.slice(before(".?!;,\n"), pos)) &&
+            !contrasted &&
             !request.test(stripEventShow(weekdayClause));
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
@@ -337,17 +351,28 @@ export function requestedDay(
           // before it ("I wore jeans, boots on Friday"). As in the "this
           // <day>" branches, a clause with its own time anchor describes that
           // time instead ("Job interview Friday\nLast time I wore my grey
-          // suit" asks about the interview ahead).
+          // suit" asks about the interview ahead), and never shadows an
+          // unanchored one: the first unanchored past clause after the
+          // weekday counts unless a hypothetical opener leads up to it
+          // ("Friday, last week I wore jeans, I wore boots"; "Friday, instead
+          // of the dress she wore last week, I wore jeans"), else the last
+          // past clause before it when that one is unanchored and not
+          // contrasted against the weekday ("I wore jeans, boots on Friday,
+          // I wore flats last week").
           const tail = clausesOf(question.slice(pos, end)).slice(1);
-          const told = tail.findIndex((c) => past.test(c));
+          const tailPast = tail.findIndex(
+            (c) => past.test(c) && !anchor.test(c),
+          );
           const lead = clausesOf(question.slice(start, before(".?!;,\n")));
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
-          const describes =
-            told >= 0 ? tail[told] : verb >= 0 ? lead[verb] : "";
+          const described =
+            (tailPast >= 0 &&
+              !tail.slice(0, tailPast + 1).some((c) => hypothetical.test(c))) ||
+            (!contrasted && verb >= 0 && !anchor.test(lead[verb]));
           isPast =
             past.test(sentence) &&
-            !anchor.test(describes) &&
+            described &&
             !modal.test(sentence) &&
             !openedBefore() &&
             !hypotheticalWear(sentence);
