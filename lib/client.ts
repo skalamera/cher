@@ -241,7 +241,14 @@ export function requestedDay(
       // the local scan cannot move a record forward.
       const openedBefore = () =>
         clausesOf(question.slice(start, pos)).some((c) => hypothetical.test(c));
-      const clausePast = past.test(clause);
+      // Tense is judged on the weekday's own clause under the clausesOf model,
+      // so a dash, parenthesis, newline or conjunction lead after the weekday
+      // ("this Friday - what if I wore flats?") starts a new clause and its
+      // verb cannot mark the weekday as past.
+      const weekdayClause =
+        question.slice(before(".?!;,"), pos) +
+        (clausesOf(question.slice(pos, after(clauseStop)))[0] ?? "");
+      const clausePast = past.test(weekdayClause);
       let isPast = clausePast && !openedBefore() && !hypotheticalWear(sentence);
       if (!clausePast && question.includes(",")) {
         if (modifier === "this") {
@@ -261,7 +268,7 @@ export function requestedDay(
               hypotheticalWear(sentence)
             ) &&
             !anchor.test(lead[verb]) &&
-            !lead.slice(0, verb + 1).some((c) => hypothetical.test(c)) &&
+            !openedBefore() &&
             !lead
               .slice(verb + 1)
               .some((c) => request.test(stripEventShow(c))) &&
@@ -274,7 +281,7 @@ export function requestedDay(
           // ("This Friday, suppose, for the show, I wore boots, which dress
           // ..."; "Suppose this Friday, I wore ..."). "If I remember
           // correctly I wore ..." qualifies the memory, not the wearing.
-          const tail = question.slice(pos, end).split(",").slice(1);
+          const tail = clausesOf(question.slice(pos, end)).slice(1);
           // Prefer the first supported first-person past form ("I wore",
           // "I was wearing", "I have worn") before the third-person fallback,
           // so a later comparison clause cannot override a direct statement.
