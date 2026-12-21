@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hypotheticalWear, requestedDay } from "../lib/client";
+import { hypotheticalWear, requestedDay, sentenceStop } from "../lib/client";
 
 // Local-noon timestamp so date() math is timezone-independent.
 const MON = new Date(2026, 11, 21, 12); // Monday 2026-12-21
@@ -8,7 +8,7 @@ const MON = new Date(2026, 11, 21, 12); // Monday 2026-12-21
 // Mirrors the Record outfit sentence filter in app/page.tsx.
 const statements = (q: string) =>
   q
-    .split(/[?!;]|(?<!\d)\.|\.(?!\d)/)
+    .split(sentenceStop)
     .filter((sentence) => /\bi wore\b/i.test(sentence))
     .join(". ");
 
@@ -52,10 +52,18 @@ test("CRIT-176: hypothetical first-person past forms keep this Friday ahead", ()
   assert.equal(hypotheticalWear(bare), true);
 });
 
-test("CRIT-176: every first-person clause is considered, not just the first", () => {
+test("CRIT-176/CRIT-179: every first-person clause is considered, and an unopened statement wins", () => {
+  // CRIT-179 (session c52b79cc) narrowed the CRIT-176 rule: a sentence is
+  // hypothetical only when EVERY first-person past clause is opened. An
+  // unopened "I was wearing boots" ahead of the musing is a statement, so
+  // this input is no longer hypothetical and its Friday is the past one.
   const q = "I was wearing boots, what if I wore flats, Friday?";
-  assert.equal(requestedDay(q, MON), "2026-12-25");
-  assert.equal(hypotheticalWear(q), true);
+  assert.equal(hypotheticalWear(q), false);
+  assert.equal(requestedDay(q, MON), "2026-12-18");
+  // Openers still reach every later first-person clause.
+  const all = "Suppose I was wearing boots, what if I wore flats, Friday?";
+  assert.equal(hypotheticalWear(all), true);
+  assert.equal(requestedDay(all, MON), "2026-12-25");
 });
 
 test("CRIT-173 guard: a later third-person comparison does not override the statement", () => {

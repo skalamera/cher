@@ -36,23 +36,34 @@ const firstPersonPast =
 // is a courtesy, not a condition.
 const hypothetical =
   /^\s*(?:(?:what\s+)?if(?!\s+(?:it\s+helps|I\s+(?:remember|recall)\s+correctly)\b)|suppose|say)\b/i;
+// Sentence stop: ".", "?", "!" or ";", except a "." between two digits
+// ("size 8.5"), which is a decimal point, not a boundary. Shared by the
+// Record sentence filter in app/page.tsx and the tense analysis below.
+export const sentenceStop = /[?!;]|(?<!\d)\.|\.(?!\d)/;
+// Clause stop: a sentence stop or a comma.
+const clauseStop = /[?!;,]|(?<!\d)\.|\.(?!\d)/;
 // Whether the past verb in a question is hypothetical: an opener in its own
 // clause or in any earlier clause of the same sentence ("This Friday,
 // suppose, for the show, I wore boots, which dress fits?"). The clauses are
 // located by the first-person past form ("I wore", "I was wearing", "I have
 // worn"), so a third-person "she wore" ahead of them cannot hide the opener;
-// other past forms fall back to the first past clause.
+// other past forms fall back to the first past clause. A sentence holding an
+// unopened first-person statement is a statement even when a later clause
+// muses ("I wore boots Friday, what if I had worn loafers instead?"), so
+// every first-person clause must be opened. Openers only reach forward, so
+// the first first-person clause decides for all of them in one pass.
 export const hypotheticalWear = (question: string) => {
   // When the message states a first-person past form anywhere, only
   // sentences holding that form may count: a third-person "what if she wore"
   // elsewhere must not suppress an explicit record request.
   const hasMine = firstPersonPast.test(question);
-  return question.split(/[.?!;]/).some((sentence) => {
+  return question.split(sentenceStop).some((sentence) => {
     const clauses = sentence.split(",");
     const opened = (verb: number) =>
       clauses.slice(0, verb + 1).some((c) => hypothetical.test(c));
-    const mine = clauses.flatMap((c, i) => (firstPersonPast.test(c) ? [i] : []));
-    if (mine.length) return mine.some(opened);
+    for (let i = 0; i < clauses.length; i++) {
+      if (firstPersonPast.test(clauses[i])) return opened(i);
+    }
     if (hasMine) return false;
     const verb = clauses.findIndex((c) => past.test(c));
     return verb >= 0 && opened(verb);
@@ -113,16 +124,21 @@ export function requestedDay(
     // clean shirt") are neither requests nor anchors.
     const pos = named.index!;
     // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
+    // A "." between two digits ("size 8.5") is a decimal point, never a stop.
+    const decimal = (i: number) =>
+      question[i] === "." &&
+      /\d/.test(question[i - 1] ?? "") &&
+      /\d/.test(question[i + 1] ?? "");
     const before = (stops: string) => {
       let i = pos;
-      while (i && !stops.includes(question[i - 1])) i--;
+      while (i && !(stops.includes(question[i - 1]) && !decimal(i - 1))) i--;
       return i;
     };
     const after = (stops: RegExp) => {
       const e = question.slice(pos).search(stops);
       return e < 0 ? undefined : pos + e;
     };
-    const clause = question.slice(before(".?!;,"), after(/[.?!;,]/));
+    const clause = question.slice(before(".?!;,"), after(clauseStop));
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
     // Words that open a new request rather than continue an item list or a
     // plain statement. A bare "for" is a purpose ("for work", "for this
@@ -157,18 +173,21 @@ export function requestedDay(
       // suppose I wore boots, ...") asks about the day ahead, whichever
       // clause holds the weekday.
       const start = before(".?!;");
-      const end = after(/[.?!;]/);
+      const end = after(sentenceStop);
       const sentence = question.slice(start, end);
       // The hypothetical test is scoped to the clauses from the sentence
       // start through the weekday clause; a past weekday clause that is
       // hypothetical never falls through into the multi-clause branches.
+      // Every branch also honours the sentence-wide first-person contract of
+      // hypotheticalWear, so requestedDay and the Record gate agree.
       const clausePast = past.test(clause);
       let isPast =
         clausePast &&
         !question
-          .slice(start, after(/[.?!;,]/))
+          .slice(start, after(clauseStop))
           .split(",")
-          .some((c) => hypothetical.test(c));
+          .some((c) => hypothetical.test(c)) &&
+        !hypotheticalWear(sentence);
       if (!clausePast && question.includes(",")) {
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
@@ -204,14 +223,22 @@ export function requestedDay(
           // so a later comparison clause cannot override a direct statement.
           // A clause with its own time anchor ("I was wearing last week")
           // describes that time, so it is skipped in favour of a later
-          // unanchored statement ("..., I wore boots").
+          // unanchored statement ("..., I wore boots"). With no unanchored
+          // first-person clause, the first first-person clause still takes
+          // precedence over a third-person comparison ("the dress she wore,
+          // or the boots I wore last week?"), so its anchor is seen below.
           const mine = tail.findIndex(
             (c) => !anchor.test(c) && firstPersonPast.test(c),
           );
+          const firstPerson =
+            mine >= 0 ? mine : tail.findIndex((c) => firstPersonPast.test(c));
           const told =
-            mine >= 0 ? mine : tail.findIndex((c) => past.test(c));
+            firstPerson >= 0
+              ? firstPerson
+              : tail.findIndex((c) => past.test(c));
           const direct =
             told >= 0 &&
+            !hypotheticalWear(sentence) &&
             !cued.test(stripEventShow(clause)) &&
             !anchor.test(tail[told]) &&
             !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&

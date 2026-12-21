@@ -56,6 +56,7 @@ import {
   bounds,
   requestedDay,
   hypotheticalWear,
+  sentenceStop,
   needsContext,
   rememberable,
   wornLookupDay,
@@ -825,9 +826,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       }
       // Record inputs track only the first-person "I wore" sentences, so a
       // hypothetical "what if she wore flats tomorrow?" ahead of "I wore
-      // boots Friday." cannot leak its date or items into the record.
+      // boots Friday." cannot leak its date or items into the record. The
+      // shared stop keeps a decimal size ("8.5") inside its sentence.
       const statements = q
-        .split(/[?!;]|(?<!\d)\.|\.(?!\d)/)
+        .split(sentenceStop)
         .filter((sentence) => /\bi wore\b/i.test(sentence))
         .join(". ");
       const recordText = statements || q;
