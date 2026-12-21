@@ -45,38 +45,51 @@ export function requestedDay(
     "saturday",
   ];
   const named = question.match(
-    /\b(?:(last|previous|next)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
+    /\b(?:(last|previous|next|this|coming|upcoming)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
   );
   if (!named) return date(0, now);
   const modifier = named[1]?.toLowerCase();
   const target = weekdays.indexOf(named[2].toLowerCase());
   let offset = (target - now.getDay() + 7) % 7;
-  // Judge tense in the clause that holds the weekday; a clause with no verb
-  // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its sentence.
-  const pos = named.index!;
-  // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
-  const before = (stops: string) => {
-    let i = pos;
-    while (i && !stops.includes(question[i - 1])) i--;
-    return i;
-  };
-  const after = (stops: RegExp) => {
-    const e = question.slice(pos).search(stops);
-    return e < 0 ? undefined : pos + e;
-  };
-  const clause = question.slice(before(".?!;,"), after(/[.?!;,]/));
-  const sentence = question.slice(before(".?!;"), after(/[.?!;]/));
-  const past =
-    /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
-  const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
-  const scope = past.test(clause) || modal.test(clause) ? clause : sentence;
   if (modifier === "last" || modifier === "previous")
     offset = offset ? offset - 7 : -7;
-  else if (modifier === "next") {
+  else if (
+    modifier === "next" ||
+    modifier === "coming" ||
+    modifier === "upcoming"
+  ) {
     if (offset === 0) offset = 7;
-  } else if (pastDefault || (past.test(scope) && !modal.test(scope)))
+  } else if (pastDefault) {
     // Past-tense statements mean the most recent occurrence, including today.
     offset = offset ? offset - 7 : 0;
+  } else {
+    // Judge tense in the clause that holds the weekday; a clause with no verb
+    // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its
+    // sentence, unless "this <day>" already points forward.
+    const pos = named.index!;
+    // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
+    const before = (stops: string) => {
+      let i = pos;
+      while (i && !stops.includes(question[i - 1])) i--;
+      return i;
+    };
+    const after = (stops: RegExp) => {
+      const e = question.slice(pos).search(stops);
+      return e < 0 ? undefined : pos + e;
+    };
+    const clause = question.slice(before(".?!;,"), after(/[.?!;,]/));
+    const past =
+      /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
+    const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
+    if (!modal.test(clause)) {
+      let isPast = past.test(clause);
+      if (!isPast && modifier !== "this" && question.includes(",")) {
+        const sentence = question.slice(before(".?!;"), after(/[.?!;]/));
+        isPast = past.test(sentence) && !modal.test(sentence);
+      }
+      if (isPast && offset) offset -= 7;
+    }
+  }
   return date(offset, now);
 }
 // Day for "what did I wear / was I wearing <day>?" lookups.
