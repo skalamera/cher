@@ -202,16 +202,26 @@ export function requestedDay(
     // Friday, I wore jeans"), so they count only before the weekday.
     const cue =
       "what|which|how|when|where|who|why|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything";
-    const asks = `${cue}|for(?=\\s+this\\s+(?:${weekdays.join("|")})\\b)|about`;
+    const asks = `${cue}|for(?=\\s+this\\s+(?:${weekdays.join("|")})\\b)|about(?!\\s+(?:\\d|noon\\b|midnight\\b|midday\\b))`;
     const request = new RegExp(`\\b(${asks}|i|we|you)\\b`, "i");
     const asked = new RegExp(`\\b(${asks})\\b`, "i");
     const cued = new RegExp(`\\b(${cue})\\b`, "i");
-    // The event noun "show" ("the fashion show") is not the imperative cue;
-    // neutralise it before every cue-derived check. The determiner stays so
-    // "for the show this Friday" keeps a token between "for" and "this
-    // <day>" and cannot collapse into the "for this <day>" request frame.
-    const stripEventShow = (s: string) =>
-      s.replace(/\b(fashion|the|a|my|our)\s+show\b/gi, "$1");
+    // Words that look like cues but describe rather than ask: the event
+    // noun "show" ("the fashion show") is not the imperative cue, and a
+    // declarative introduction ("here's what I wore", "this is what I wore")
+    // is not the question word ("what about what I wore"). Neutralise them
+    // before every cue-derived check. The determiner stays so "for the show
+    // this Friday" keeps a token between "for" and "this <day>" and cannot
+    // collapse into the "for this <day>" request frame. "about" as an
+    // approximation ("at about noon") is excluded in `asks` itself.
+    const stripNonCues = (s: string) =>
+      s
+        .replace(/\b(fashion|the|a|my|our)\s+show\b/gi, "$1")
+        .replace(/\bshow\s+and\s+tell\b/gi, "showandtell")
+        .replace(
+          /\b(here|this|that|it)(?:['’]s|\s+(?:is|was))\s+what\b/gi,
+          "$1",
+        );
     // A past clause with its own time anchor describes that time, not the
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
     // "last two weeks"), not an item ("my last clean shirt"), or as the
@@ -279,14 +289,20 @@ export function requestedDay(
           /^\s*but(?:\s+(?:on|for))?\s*$/i.test(
             question.slice(before(".?!;,\n"), pos),
           ) &&
+          // The restriction is judged on the weekday's own clause under the
+          // clausesOf model, as weekdayClause is, so a dash, parenthesis or
+          // conjunction lead ("but Friday only — what if ...") cannot hide
+          // it. The contraction counts in that clause alone ("but Friday
+          // it'll be too cold"); a later clause with its own time ("I'll
+          // switch to boots next week") does not reach back to the weekday.
           !/^(?:this\s+)?\w+\s+only\s*$/i.test(
-            question.slice(pos, after(clauseStop)),
+            clausesOf(question.slice(pos, after(clauseStop)))[0] ?? "",
           ) &&
           clausesOf(question.slice(pos, end)).some(
-            (c) =>
-              asked.test(stripEventShow(c)) ||
+            (c, index) =>
+              asked.test(stripNonCues(c)) ||
               hypothetical.test(c) ||
-              /['’]ll\b/i.test(c),
+              (index === 0 && /['’]ll\b/i.test(c)),
           );
         if (modifier === "this") {
           // Earlier clauses (clausesOf, so a conjunction or dash lead splits
@@ -306,11 +322,9 @@ export function requestedDay(
             ) &&
             !anchor.test(lead[verb]) &&
             !openedBefore() &&
-            !lead
-              .slice(verb + 1)
-              .some((c) => request.test(stripEventShow(c))) &&
+            !lead.slice(verb + 1).some((c) => request.test(stripNonCues(c))) &&
             !contrasted &&
-            !request.test(stripEventShow(weekdayClause));
+            !request.test(stripNonCues(weekdayClause));
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
           // or ahead of the past verb itself ("I wore my new outfit" is a
@@ -341,13 +355,18 @@ export function requestedDay(
           const direct =
             told >= 0 &&
             !hypotheticalWear(sentence) &&
-            !cued.test(stripEventShow(weekdayClause)) &&
+            !cued.test(stripNonCues(weekdayClause)) &&
             !anchor.test(tail[told]) &&
-            !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&
+            !tail.slice(0, told).some((c) => asked.test(stripNonCues(c))) &&
             !openedBefore() &&
             !tail.slice(0, told + 1).some((c) => hypothetical.test(c)) &&
             !asked.test(
-              stripEventShow(tail[told].slice(0, tail[told].search(past))),
+              stripNonCues(
+                tail[told].slice(
+                  0,
+                  tail[told].search(firstPerson >= 0 ? firstPersonPast : past),
+                ),
+              ),
             );
           isPast =
             (listed || direct) &&
@@ -389,19 +408,34 @@ export function requestedDay(
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
           // Same statement rule as `direct` in the "this <day>" arm: the
-          // unanchored clause counts only when no request cue opens the
-          // weekday clause, a clause between, or the clause itself ahead of
-          // its past verb ("suggest a top for the skirt I wore", "what about
-          // what I wore" are requests, not statements).
+          // unanchored clause counts only when no request cue opens a clause
+          // between, or the clause itself ahead of its past verb ("suggest a
+          // top for the skirt I wore", "what about what I wore" are requests,
+          // not statements). The prefix is cut at the verb that chose the
+          // clause, so an earlier third-person verb ("the coat she wore is
+          // why I need ... what I wore") cannot hide the cues. Unlike the
+          // "this" arm, the weekday clause's own cue words do not veto: a
+          // bare weekday has no forward default of its own, and a subordinator
+          // or noun that opens a statement ("When I got home Friday, I wore",
+          // "Outfit Friday, I wore jeans") is not a request about the day.
+          // Only an imperative opening the weekday clause ("Suggest an
+          // outfit for Friday, I wore jeans") frames the request there.
+          const imperative =
+            /^\s*(?:please\s+)?(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b/i;
           const tailDirect =
             tailPast >= 0 &&
             !anchor.test(tail[tailPast]) &&
-            !cued.test(stripEventShow(weekdayClause)) &&
-            !tail.slice(0, tailPast).some((c) => asked.test(stripEventShow(c))) &&
+            !imperative.test(stripNonCues(weekdayClause)) &&
+            !tail.slice(0, tailPast).some((c) => asked.test(stripNonCues(c))) &&
             !tail.slice(0, tailPast + 1).some((c) => hypothetical.test(c)) &&
             !asked.test(
-              stripEventShow(
-                tail[tailPast].slice(0, tail[tailPast].search(past)),
+              stripNonCues(
+                tail[tailPast].slice(
+                  0,
+                  tail[tailPast].search(
+                    firstPerson >= 0 ? firstPersonPast : past,
+                  ),
+                ),
               ),
             );
           const described =
