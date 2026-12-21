@@ -24,10 +24,10 @@ export function bounds(day: string) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
-export async function deviceCity() {
+export async function deviceCity(position?: GeolocationPosition) {
   if (typeof navigator === "undefined" || !navigator.geolocation) return "";
   try {
-    const p = await new Promise<GeolocationPosition>((ok, no) =>
+    const p = position ?? await new Promise<GeolocationPosition>((ok, no) =>
       navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
     );
     const lat = Number(p.coords.latitude.toFixed(2));
@@ -41,6 +41,7 @@ export async function deviceCity() {
         "&longitude=" +
         lon +
         "&localityLanguage=en",
+      { signal: AbortSignal.timeout(5000) },
     );
     if (!response.ok) return "";
     const place = await response.json();
@@ -65,6 +66,7 @@ export async function context(d: Data, day: string, demo: boolean) {
         );
         lat = p.coords.latitude;
         lon = p.coords.longitude;
+        place = await deviceCity(p);
       } else {
         const r = await (
           await fetch(
@@ -76,7 +78,6 @@ export async function context(d: Data, day: string, demo: boolean) {
         lon = r.results[0].longitude;
         place = r.results[0].name || d.city;
       }
-      if (d.geo) place = (await deviceCity()) || place;
       const r = await (
         await fetch(
           "https://api.open-meteo.com/v1/forecast?latitude=" +

@@ -18,7 +18,7 @@ type Props = {
   dark: boolean;
   save: (patch: Partial<Data>) => void;
   aiAllowed: boolean;
-  allowAI: () => Promise<void>;
+  setAI: (enabled: boolean) => Promise<void>;
   connectCalendar: () => Promise<void>;
   verifyCalendar: () => Promise<boolean>;
   finish: (addPieces: boolean) => void;
@@ -39,7 +39,7 @@ export function FirstRun({
   dark,
   save,
   aiAllowed,
-  allowAI,
+  setAI,
   connectCalendar,
   verifyCalendar,
   finish,
@@ -121,8 +121,8 @@ export function FirstRun({
               {step === 0 && <><h1>Let’s make getting dressed feel easy.</h1><p>I’ll get to know your style, help you build a digital closet, and put together looks from pieces you already own. We can do this one little step at a time.</p></>}
               {step === 1 && <><h1>First, tell me a little about you.</h1><p>What should I call you? Age and gender are optional; they can help me tailor fit and styling suggestions.</p></>}
               {step === 2 && <><h1>What feels like your style?</h1><p>Tell me what you love wearing, colors you reach for, and anything you’d rather avoid. You can change these notes any time.</p></>}
-              {step === 3 && <><h1>Your closet is local. AI is your choice.</h1><p>If you enable AI, Clad sends only the relevant details for your request to your selected provider. Photos are sent only for a try-on or when you choose an AI feature. Provider data policies apply. You can turn AI off later in Models settings.</p></>}
-              {step === 4 && <><h1>Want to preview a look on you?</h1><p>Add a clear, full-body photo in fitted clothes, with your head and shoes in frame. It stays in this browser until you ask for a try-on and enable AI processing.</p></>}
+              {step === 3 && <><h1>How Cher uses AI</h1><p>Your selected provider receives relevant messages, style preferences and event details. Gemini identifies new clothing photos by default. For daily and requested try-ons, your try-on provider receives your body photo and selected pieces. Provider data policies apply.</p></>}
+              {step === 4 && <><h1>Want to preview a look on you?</h1><p>Add a clear, full-body photo in fitted clothes, with your head and shoes in frame. With AI on, Cher can use it for daily previews and try-ons.</p></>}
               {step === 5 && <><h1>Let Cher plan around your day.</h1><p>Connect your Google Calendar to include upcoming events and dress codes in outfit suggestions. Clad reads events from your primary calendar and never changes them. You can connect now or do it later in Connectors.</p></>}
               {step === 6 && <><h1>Your closet starts with what you wear.</h1><p>Add a few favorite pieces now or explore Clad first. You can photograph items one by one, upload images, or use Closet Sprint to capture a batch.</p></>}
             </div>
@@ -149,7 +149,7 @@ export function FirstRun({
           {step === 3 && (
             <div className="first-run-privacy">
               <Sparkles />
-              <p><strong>{aiAllowed ? "AI processing is enabled" : "AI processing is currently off"}</strong><br />{aiAllowed ? "You can change this any time in Models settings." : "You can keep going with AI off, or allow it now for outfit chat, automatic item details, and virtual try-on."}</p>
+              <p><strong>AI processing is {aiAllowed ? "on" : "off"}</strong><br />Change this anytime in Settings → Models. You can turn off Gemini identification separately in Closet Sprint.</p>
             </div>
           )}
           {step === 4 && (
@@ -195,9 +195,20 @@ export function FirstRun({
 
           <div className="first-run-actions">
             {step < 6 ? <>
-              {step > 0 && <button className="first-run-quiet" onClick={skip}>{step === 4 ? "I’ll do this later" : step === 5 ? "Connect later" : "Skip for now"}</button>}
-              {step === 3 && !aiAllowed && <button className="first-run-next" disabled={consentBusy} onClick={async () => { setConsentBusy(true); setConsentError(""); try { await allowAI(); } catch { setConsentError("Couldn’t save that choice. You can enable AI later in Models settings."); } finally { setConsentBusy(false); } }}>{consentBusy && <LoaderCircle className="first-run-spin" />}Allow AI processing</button>}
-              {step !== 5 && <button className={step === 3 && !aiAllowed ? "first-run-quiet" : "first-run-next"} onClick={next}>{step === 0 ? "Let’s begin" : step === 4 ? (photo ? "Continue" : "Continue without photo") : step === 3 && !aiAllowed ? "Continue with AI off" : "Continue"}<ArrowRight /></button>}
+              {step > 0 && step !== 3 && <button className="first-run-quiet" onClick={skip}>{step === 4 ? "I’ll do this later" : step === 5 ? "Connect later" : "Skip for now"}</button>}
+              {step === 3 && (
+                <button className="first-run-quiet" disabled={consentBusy} onClick={async () => {
+                  setConsentBusy(true);
+                  setConsentError("");
+                  try { await setAI(!aiAllowed); }
+                  catch { setConsentError("Couldn’t save that choice. Please try again."); }
+                  finally { setConsentBusy(false); }
+                }}>
+                  {consentBusy && <LoaderCircle className="first-run-spin" />}
+                  Turn AI {aiAllowed ? "off" : "on"}
+                </button>
+              )}
+              {step !== 5 && <button className="first-run-next" disabled={consentBusy} onClick={next}>{step === 0 ? "Let’s begin" : step === 4 ? (photo ? "Continue" : "Continue without photo") : step === 3 ? (aiAllowed ? "Continue with AI on" : "Continue with AI off") : "Continue"}<ArrowRight /></button>}
               {step === 5 && calendarConnected && <button className="first-run-next" onClick={next}>Continue<ArrowRight /></button>}
             </> : <>
               <button className="first-run-next" onClick={() => finish(true)}><Camera /> Add my first pieces</button>

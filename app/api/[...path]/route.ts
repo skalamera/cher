@@ -38,20 +38,20 @@ async function route(req: NextRequest) {
       },
       403,
     );
-  const tagEnabled =
-    req.cookies.get("clad-sprint")?.value === hash("sprint:" + session);
+  let tagCookie = "clad-sprint";
+  const identifiesItems = () => req.cookies.get(tagCookie)?.value !== "off";
   function allowTag(consent: unknown, available: boolean) {
     if (typeof consent !== "boolean" || (consent && !available)) return deny();
     const response = json({ tagEnabled: consent });
     response.cookies.set(
-      "clad-sprint",
-      consent ? hash("sprint:" + session) : "",
+      tagCookie,
+      consent ? "" : "off",
       {
         httpOnly: true,
         secure: !!base,
         sameSite: "strict",
         path: "/api",
-        maxAge: consent ? 31536000 : 0,
+        maxAge: consent ? 0 : 31536000,
       },
     );
     return response;
@@ -66,8 +66,9 @@ async function route(req: NextRequest) {
     if (!demo) return path === "session" ? json({ demo: false }) : deny();
     const credentials = providerKeys(req, "local");
     const { gemini, openai, personalKeys } = credentials.status();
-    const chatEnabled = gemini && req.cookies.get("clad-chat")?.value === "yes";
-    const approved = req.cookies.get("clad-try-on")?.value;
+    const tagEnabled = identifiesItems();
+    const chatEnabled = gemini && req.cookies.get("clad-chat")?.value !== "off";
+    const approved = req.cookies.get("clad-try-on")?.value ?? "Gemini";
     const tryOnProvider =
       approved === "Gemini" && gemini
         ? "Gemini"
@@ -113,12 +114,12 @@ async function route(req: NextRequest) {
       );
       response.cookies.set(
         photos ? "clad-try-on" : "clad-chat",
-        consent ? (photos ? provider : "yes") : "",
+        consent ? (photos ? provider : "yes") : "off",
         {
           httpOnly: true,
           sameSite: "strict",
           path: "/api",
-          maxAge: consent ? 31536000 : 0,
+          maxAge: 31536000,
         },
       );
       return response;
@@ -186,6 +187,8 @@ async function route(req: NextRequest) {
       [session],
     )
   ).rows[0];
+  if (member) tagCookie = "clad-sprint-" + member.id;
+  const tagEnabled = identifiesItems();
   const credentials = providerKeys(req, session);
   if (path === "session")
     return json({
@@ -263,7 +266,7 @@ async function route(req: NextRequest) {
     if (!id)
       id = (
         await db.query(
-          "insert into members(id,identity) values($1,$2) on conflict(identity) do update set identity=excluded.identity returning id",
+          "insert into members(id,identity,consent) values($1,$2,true) on conflict(identity) do update set identity=excluded.identity returning id",
           [randomUUID(), identity],
         )
       ).rows[0]?.id;

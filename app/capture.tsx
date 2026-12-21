@@ -321,6 +321,9 @@ export function Sprint({
     raw = useRef<HTMLCanvasElement | null>(null),
     undo = useRef<string[]>([]),
     active = useRef(false),
+    checkpoint = useRef<HTMLCanvasElement | null>(null),
+    pointers = useRef(new Map<number, { x: number; y: number }>()),
+    panning = useRef(false),
     r = batch[index];
   const persist = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
@@ -579,6 +582,9 @@ export function Sprint({
   const [view, setView] = useState(0),
     src = r?.item.pics[view];
   useEffect(() => {
+    pointers.current.clear();
+    active.current = panning.current = false;
+    checkpoint.current = null;
     if (!r || !src) return;
     let valid = true;
     setZoom(1);
@@ -588,6 +594,7 @@ export function Sprint({
       ([img, o]) => {
         if (valid && c.current) {
           raw.current = o;
+          checkpoint.current = img;
           c.current.parentElement?.scrollTo(0, 0);
           c.current.style.setProperty(
             "--ratio",
@@ -603,7 +610,49 @@ export function Sprint({
       valid = false;
     };
   }, [r?.item.id, view, r?.raw]);
-  function paint(e: React.PointerEvent<HTMLCanvasElement>) {
+  type EditorEvent = React.PointerEvent<HTMLDivElement>;
+  function startGesture(e: EditorEvent) {
+    const el = c.current;
+    if (!el || !raw.current || !checkpoint.current || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size > 1) {
+      panning.current = true;
+      // The first finger may have started a stroke before the second landed.
+      if (active.current) {
+        active.current = false;
+        const ctx = el.getContext("2d")!;
+        ctx.clearRect(0, 0, el.width, el.height);
+        ctx.drawImage(checkpoint.current, 0, 0);
+      }
+    } else if (e.target === el) {
+      active.current = true;
+      paint(e);
+    }
+  }
+  function moveGesture(e: EditorEvent) {
+    const points = pointers.current;
+    const point = points.get(e.pointerId);
+    if (!point) return;
+    if (panning.current && points.size >= 2) {
+      // Each pointer contributes its share of the midpoint movement.
+      e.currentTarget.scrollBy(
+        (point.x - e.clientX) / points.size,
+        (point.y - e.clientY) / points.size,
+      );
+    } else if (!panning.current) paint(e);
+    point.x = e.clientX;
+    point.y = e.clientY;
+  }
+  function endGesture(e: EditorEvent) {
+    if (!pointers.current.delete(e.pointerId) || pointers.current.size) return;
+    panning.current = false;
+    if (active.current) {
+      undo.current = [...undo.current.slice(-3), src];
+      commit();
+    }
+  }
+  function paint(e: EditorEvent) {
     const el = c.current;
     if (!el || !raw.current || !active.current) return;
     const b = el.getBoundingClientRect(),
@@ -626,6 +675,9 @@ export function Sprint({
   function commit() {
     if (!active.current || !c.current) return;
     active.current = false;
+    const snapshot = checkpoint.current?.getContext("2d");
+    snapshot?.clearRect(0, 0, c.current.width, c.current.height);
+    snapshot?.drawImage(c.current, 0, 0);
     update({
       pics: r.item.pics.map((x, i) =>
         i === view ? c.current!.toDataURL("image/webp", 0.97) : x,
@@ -796,24 +848,22 @@ export function Sprint({
                     .join(" · ")}
                 </small>
               )}
-              <div className={"editor " + bg}>
+              <div
+                className={"editor " + bg}
+                onPointerDown={startGesture}
+                onPointerMove={moveGesture}
+                onPointerUp={endGesture}
+                onPointerCancel={endGesture}
+                onLostPointerCapture={endGesture}
+              >
                 <canvas
                   ref={c}
                   style={{
                     width: `min(${zoom * 100}%, calc(${zoom} * var(--editor-height) * var(--ratio, 1)))`,
                   }}
-                  onPointerDown={(e) => {
-                    if (!raw.current) return;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    active.current = true;
-                    undo.current = [...undo.current.slice(-3), src];
-                    paint(e);
-                  }}
-                  onPointerMove={paint}
-                  onPointerUp={commit}
-                  onPointerCancel={commit}
                 />
               </div>
+              {zoom > 1 && <small>Drag with two fingers to pan. Use one finger to brush.</small>}
               <div className="row">
                 {["restore", "erase"].map((s) => (
                   <button

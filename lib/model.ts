@@ -144,6 +144,7 @@ export function initial(demo = false): Data {
   const d: Data = {
     version: 1,
     provider: "OpenAI",
+    tryOnModel: "Gemini",
     name: demo ? "Olivia" : "",
     age: "",
     gender: "",

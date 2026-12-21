@@ -222,7 +222,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     [busy, setBusy] = useState(""),
     [approvedImages, setApprovedImages] = useState(s.tryOnProvider ?? null),
     [imageChoice, setImageChoice] = useState<Data["provider"]>(
-      s.tryOnProvider ?? (s.gemini ? "Gemini" : s.openai ? "OpenAI" : "Gemini"),
+      s.tryOnProvider ?? "Gemini",
     ),
     [demoChat, setDemoChat] = useState(!!s.chatEnabled),
     [consent, setConsent] = useState(!!s.member?.consent),
@@ -238,6 +238,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     [idx, setIdx] = useState(0),
     [pass, setPass] = useState(""),
     [access, setAccess] = useState(""),
+    [findingCity, setFindingCity] = useState(false),
     [calendarConnected, setCalendarConnected] = useState(false),
     [angle, setAngle] = useState(0),
     [refInput, setRefInput] = useState(""),
@@ -260,7 +261,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
   const imageProvider = demo
     ? approvedImages
     : consent
-      ? (d.tryOnModel ?? d.provider)
+      ? (d.tryOnModel ?? "Gemini")
       : null;
   const previewKey = (ids: string[]) => imageProvider + ":" + key(ids);
   const tryOnBusy = /preview|try-on/i.test(busy);
@@ -327,7 +328,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     return api("ai", {
       provider:
         task === "render" || task === "judge"
-          ? (latest.current.tryOnModel ?? latest.current.provider)
+          ? (latest.current.tryOnModel ?? "Gemini")
           : latest.current.provider,
       task,
       context: JSON.stringify(ctx),
@@ -398,7 +399,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     const state = latest.current;
     if (!state.items.length || (!force && state.plans[which])) return;
     const ctx = await context(state, which, demo);
-    if (ctx.place && ctx.place !== state.weatherCity)
+    if (state.geo && latest.current.geo && ctx.place && ctx.place !== state.weatherCity)
       save({ weatherCity: ctx.place });
     const r = demo
       ? null
@@ -481,6 +482,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       }
       attempted.current = "";
       if (
+        (latest.current.onboardingProgress ?? 7) >= 7 &&
         !latest.current.plans[date()] &&
         latest.current.items.length &&
         consented.current
@@ -496,6 +498,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
   }, []);
   useEffect(() => {
     if (
+      !firstRun &&
       !demo &&
       consent &&
       d.items.length &&
@@ -508,7 +511,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       attempted.current = today;
       run("Choosing your look…", daily);
     }
-  }, [consent, today, d.items.length, d.name, plan, busy]);
+  }, [firstRun, consent, today, d.items.length, d.name, plan, busy]);
   useEffect(() => {
     if (!msg) return;
     const t = setTimeout(() => setMsg(""), 6000);
@@ -871,10 +874,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         verifyCalendar={async () =>
           !!(await api("events", bounds(today))).connected
         }
-        allowAI={async () => {
-          await api("consent", { consent: true });
-          consented.current = true;
-          setConsent(true);
+        setAI={async (enabled) => {
+          await api("consent", { consent: enabled });
+          consented.current = enabled;
+          setConsent(enabled);
         }}
         finish={(addPieces) => {
           save({ onboardingProgress: 7 });
@@ -1005,11 +1008,6 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
             <CloudSun />
             {plan?.weather?.split(" · ")[0] || "Weather"}
             <span className="desktop">{demo ? "Partly cloudy" : ""}</span>
-            {(d.geo ? d.weatherCity : d.city) && (
-              <span className="weather-city">
-                {d.geo ? d.weatherCity : d.city}
-              </span>
-            )}
           </button>
         </header>
         <div className="scroll" ref={main}>
@@ -1922,7 +1920,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                             return;
                           save({
                             provider: e.target.value as Data["provider"],
-                            tryOnModel: d.tryOnModel ?? d.provider,
+                            tryOnModel: d.tryOnModel ?? "Gemini",
                           });
                         }}
                       >
@@ -1933,7 +1931,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                       <select
                         aria-label="Try-on provider"
                         disabled={!!busy}
-                        value={d.tryOnModel ?? d.provider}
+                        value={d.tryOnModel ?? "Gemini"}
                         onChange={(event) => {
                           const provider = event.target
                             .value as Data["provider"];
@@ -2328,20 +2326,32 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
               {modal === "Connectors" && (
                 <>
                   <h3>Local forecast</h3>
-                  <input
-                    value={d.city}
-                    placeholder="Enter your city"
-                    onChange={(e) => save({ city: e.target.value, geo: false })}
-                  />
+                  {d.geo ? (
+                    <p role="status">
+                      {findingCity ? "Finding your city…" : d.weatherCity
+                        ? <>Using device location · <strong>{d.weatherCity}</strong></>
+                        : "City unavailable. Check location access or enter a city manually."}
+                    </p>
+                  ) : (
+                    <input
+                      aria-label="Weather city"
+                      value={d.city}
+                      placeholder="Enter your city"
+                      onChange={(e) => save({ city: e.target.value })}
+                    />
+                  )}
                   <button
+                    disabled={findingCity && !d.geo}
                     onClick={async () => {
                       if (d.geo) {
                         save({ geo: false });
                         return;
                       }
-                      save({ geo: true });
+                      setFindingCity(true);
+                      save({ geo: true, weatherCity: "" });
                       const place = await deviceCity();
-                      if (place) save({ weatherCity: place });
+                      if (latest.current.geo) save({ weatherCity: place });
+                      setFindingCity(false);
                     }}
                   >
                     {d.geo ? "Stop using location" : "Use device location"}
