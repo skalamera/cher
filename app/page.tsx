@@ -55,6 +55,8 @@ import {
   relevant,
   bounds,
   requestedDay,
+  needsContext,
+  rememberable,
 } from "../lib/client";
 import { profileReply } from "../lib/profile";
 import { Weather } from "./weather";
@@ -861,9 +863,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     }
     run("Cher is thinking…", async () => {
       const ctx =
-        /weather|wear|outfit|meeting|event|\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
-          q,
-        )
+        needsContext(q)
           ? await context(d, dayQ, demo)
           : { weather: "", events: [] };
       const r = await style(
@@ -886,7 +886,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
           .slice(-2)
           .map((m) => m.text),
       );
-      if (r.memory && /\b(i|my|remember)\b/i.test(q)) note(r.memory, "Chat");
+      if (rememberable(q, r.memory, ctx)) note(r.memory, "Chat");
       answer(q, r.text, r.looks[0]);
       if (r.wear.length)
         log(

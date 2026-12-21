@@ -41,26 +41,34 @@ export function requestedDay(question: string, now = new Date()) {
     "saturday",
   ];
   const named = question.match(
-    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
-  )?.[0];
+    /\b(?:(last|previous|next)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
+  );
   if (!named) return date(0, now);
-  const target = weekdays.indexOf(named.toLowerCase());
+  const modifier = named[1]?.toLowerCase();
+  const target = weekdays.indexOf(named[2].toLowerCase());
   let offset = (target - now.getDay() + 7) % 7;
-  if (
-    /\b(last|previous)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
-      question,
-    )
-  )
+  if (modifier === "last" || modifier === "previous")
     offset = offset ? offset - 7 : -7;
-  else if (
-    /\bnext\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
-      question,
-    ) &&
-    offset === 0
+  else if (modifier === "next") {
+    if (offset === 0) offset = 7;
+  } else if (
+    /\b(wore|worn|was wearing|did i wear)\b/i.test(question) &&
+    !/\b(should|will|shall|going to|plan)\b/i.test(question)
   )
-    offset = 7;
+    // Past-tense statements mean the most recent occurrence, including today.
+    offset = offset ? offset - 7 : 0;
   return date(offset, now);
 }
+export const needsContext = (question: string) =>
+  /weather|wear|outfit|meeting|event|\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
+    question,
+  );
+export const rememberable = (
+  question: string,
+  memory: string,
+  ctx: { events: unknown[] },
+  // Event titles are third-party text; never persist model output that saw them.
+) => !!memory && !ctx.events.length && /\b(i|my|remember)\b/i.test(question);
 export async function deviceCity(position?: GeolocationPosition) {
   if (typeof navigator === "undefined" || !navigator.geolocation) return "";
   try {
@@ -126,10 +134,15 @@ export async function weatherLocation(
   };
 }
 
+export type CalendarEvent = { title: string; hour: string; hint: string };
 export async function context(d: Data, day: string, demo: boolean) {
   const conditions: string[] = [],
-    events: string[] = [];
-  if (demo) return { weather: "64°F · Partly cloudy", events: ["Lunch"] };
+    events: CalendarEvent[] = [];
+  if (demo)
+    return {
+      weather: "64°F · Partly cloudy",
+      events: [{ title: "Lunch", hour: "", hint: "" }],
+    };
   let place = d.geo ? d.weatherCity || "" : d.city;
   if (d.city || d.geo)
     try {
@@ -171,11 +184,11 @@ export async function context(d: Data, day: string, demo: boolean) {
         /black tie|white tie|semi.formal|business casual|business formal|cocktail attire|smart casual|casual attire|formal attire|formal|casual/i,
       )?.[0];
       if (kind || hint)
-        events.push(
-          [ev.title, ev.time ? new Date(ev.time).getHours() + "h" : "", hint]
-            .filter(Boolean)
-            .join(" "),
-        );
+        events.push({
+          title: ev.title.replace(/[^a-z0-9 ,.&'-]/gi, "").trim(),
+          hour: ev.time ? new Date(ev.time).getHours() + "h" : "",
+          hint: hint || "",
+        });
     }
   } catch {
     status = "Reconnect calendar";
@@ -193,7 +206,8 @@ export function relevant(d: Data, text: string) {
     words.filter((w) =>
       (i.name + " " + i.detail + " " + i.cat).toLowerCase().includes(w),
     ).length;
-  const sorted = [...d.items].sort((a, b) => score(b) - score(a));
+  const scores = new Map(d.items.map((i) => [i, score(i)] as const));
+  const sorted = [...d.items].sort((a, b) => scores.get(b)! - scores.get(a)!);
   return sorted.filter(
     (i, n) => sorted.slice(0, n).filter((a) => a.cat === i.cat).length < 5,
   );
@@ -207,7 +221,10 @@ export async function style(
   sel: string[],
   history: string[] = [],
 ) {
-  const items = relevant(d, text + " " + ctx.events.join(" "));
+  const items = relevant(
+    d,
+    text + " " + ctx.events.map((e) => e.title + " " + e.hint).join(" "),
+  );
   for (const i of lookup(d.items, sel)) if (!items.includes(i)) items.push(i);
   const candidates = items.map(({ id, name, cat, detail }) => ({
     id,
