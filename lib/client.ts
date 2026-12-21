@@ -131,14 +131,20 @@ export function requestedDay(
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
           // or ahead of the past verb itself ("I wore my new outfit" is a
-          // statement; "what about what I wore" is not).
+          // statement; "what about what I wore" is not). A conditional
+          // opener ("if I wore boots which dress ...") is a hypothetical,
+          // not a statement, and the event noun "show" ("the fashion show")
+          // is not the imperative cue.
           const tail = question.slice(pos, end).split(",").slice(1);
           const told = tail.findIndex((c) => past.test(c));
           const direct =
             told >= 0 &&
-            !cued.test(clause) &&
+            !cued.test(
+              clause.replace(/\b(?:fashion|the|a|my|our)\s+show\b/gi, ""),
+            ) &&
             !anchor.test(tail[told]) &&
             !tail.slice(0, told).some((c) => asked.test(c)) &&
+            !/^\s*if\b/i.test(tail[told]) &&
             !asked.test(tail[told].slice(0, tail[told].search(past)));
           isPast =
             (listed || direct) &&
