@@ -1,3 +1,4 @@
+import { empty, type Draft } from "./sprint";
 import { openDB } from "idb";
 import { schema, type Data } from "./model";
 import { gzipSync, gunzipSync } from "fflate";
@@ -15,9 +16,66 @@ export async function read(user: string) {
   return d ? schema.parse(d) : null;
 }
 let queue = Promise.resolve();
-export function write(user: string, d: Data) {
+const sprintRange = (user: string) =>
+  IDBKeyRange.bound([user, "sprint"], [user, "sprint", []]);
+export async function readSprint(user: string): Promise<Draft> {
+  await queue;
+  const records = await (await db()).getAll("profiles", sprintRange(user));
+  const draft: Draft = { batch: [], jobs: [] };
+  for (const row of records.sort((a, b) => a.order - b.order)) {
+    if (row.review) draft.batch.push(row.review);
+    else draft.jobs.push(row.job);
+  }
+  return draft;
+}
+// Store each photo separately. A completed cutout replaces its queued file atomically.
+export function saveSprint(
+  user: string,
+  previous: Draft,
+  next: Draft,
+  replace = false,
+) {
   const task = queue.then(async () => {
-    await (await db()).put("profiles", d, user);
+    const tx = (await db()).transaction("profiles", "readwrite");
+    const key = (id: string) => [user, "sprint", id];
+    if (next === empty) await tx.store.delete(sprintRange(user));
+    else {
+      const writes = [];
+      if (replace) writes.push(tx.store.delete(sprintRange(user)));
+      const retained = new Set([
+        ...next.batch.map((r) => r.item.id),
+        ...next.jobs.map((j) => j.id),
+      ]);
+      for (const id of [
+        ...previous.batch.map((r) => r.item.id),
+        ...previous.jobs.map((j) => j.id),
+      ])
+        if (!retained.has(id)) writes.push(tx.store.delete(key(id)));
+      next.batch.forEach((review, order) => {
+        if (review !== previous.batch[order])
+          writes.push(tx.store.put({ review, order }, key(review.item.id)));
+      });
+      next.jobs.forEach((job, i) => {
+        if (!previous.jobs.includes(job))
+          writes.push(
+            tx.store.put({ job, order: next.batch.length + i }, key(job.id)),
+          );
+      });
+      await Promise.all([...writes, tx.done]);
+    }
+    await tx.done;
+  });
+  queue = task.catch(() => {});
+  return task;
+}
+export function write(user: string, d: Data, clearDraft = false) {
+  const task = queue.then(async () => {
+    const tx = (await db()).transaction("profiles", "readwrite");
+    await Promise.all([
+      tx.store.put(d, user),
+      ...(clearDraft ? [tx.store.delete(sprintRange(user))] : []),
+      tx.done,
+    ]);
   });
   queue = task.catch(() => {});
   return task;
@@ -62,7 +120,7 @@ export async function backup(d: Data, pass: string) {
 export async function restore(buf: ArrayBuffer, pass: string) {
   const a = new Uint8Array(buf);
   if (new TextDecoder().decode(a.slice(0, 5)) !== "CHER1")
-    throw Error("Choose a Cher backup.");
+    throw Error("Choose a Clad or legacy Cher backup.");
   const bytes = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: a.slice(21, 33) },
     await aes(pass, a.slice(5, 21)),

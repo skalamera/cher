@@ -1,10 +1,10 @@
 {
-  "name": "Cher • Personal stylist",
-  "short_name": "Cher",
+  "name": "Clad — Styled by Cher",
+  "short_name": "Clad",
   "start_url": "/",
   "display": "standalone",
-  "theme_color": "#f8f7fa",
-  "background_color": "#ffffff",
+  "theme_color": "#18171d",
+  "background_color": "#18171d",
   "icons": [
     {
       "src": "/icon.svg",
@@ -12,12 +12,12 @@
       "type": "image/svg+xml"
     },
     {
-      "src": "/cher-192.png",
+      "src": "/clad-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/cher.png",
+      "src": "/clad.png",
       "sizes": "512x512",
       "type": "image/png"
     }

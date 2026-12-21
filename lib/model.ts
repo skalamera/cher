@@ -15,11 +15,20 @@ const ids = z.array(z.string()),
     .regex(/^(data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+|[0-7])$/);
 export const schema = z.object({
   version: z.literal(1),
+  onboardingProgress: z.number().int().min(0).max(7).optional(),
+  age: z
+    .string()
+    .regex(/^\d{0,3}$/)
+    .optional(),
+  gender: z.string().max(80).optional(),
+  tryOnModel: z.enum(["Gemini", "OpenAI"]).optional(),
   name: z.string(),
   provider: z.enum(["OpenAI", "Gemini"]),
   city: z.string(),
+  weatherCity: z.string().max(120).optional(),
   geo: z.boolean(),
   dark: z.boolean(),
+  themeVersion: z.number().optional(),
   items: z.array(
     z.object({
       id: z.string(),
@@ -27,6 +36,8 @@ export const schema = z.object({
       cat: z.enum(cats),
       pics: z.array(photo).min(1),
       detail: z.string(),
+      fingerprint: z.string().length(1024).or(z.literal("")).optional(),
+      sourceHash: z.string().optional(),
     }),
   ),
   refs: z.array(photo.or(z.literal(""))),
@@ -40,7 +51,12 @@ export const schema = z.object({
       id: z.string(),
       title: z.string(),
       messages: z.array(
-        z.object({ user: z.boolean(), text: z.string(), ids: ids.optional() }),
+        z.object({
+          user: z.boolean(),
+          text: z.string(),
+          ids: ids.optional(),
+          localOnly: z.boolean().optional(),
+        }),
       ),
     }),
   ),
@@ -48,7 +64,10 @@ export const schema = z.object({
     z.string(),
     z.object({ looks: z.array(ids), summary: z.string(), weather: z.string() }),
   ),
-  previews: z.record(z.string(), photo),
+  previews: z.record(
+    z.string(),
+    z.union([photo, z.object({ image: photo, warning: z.string() })]),
+  ),
   favorites: z.array(ids),
   backup: z.number(),
   changes: z.number(),
@@ -126,9 +145,12 @@ export function initial(demo = false): Data {
     version: 1,
     provider: "OpenAI",
     name: demo ? "Olivia" : "",
+    age: "",
+    gender: "",
     city: "",
     geo: false,
-    dark: false,
+    dark: true,
+    themeVersion: 1,
     items: [],
     refs: [],
     worn: [],

@@ -17,7 +17,10 @@ try {
       await click(name);
     };
     await p.goto("http://127.0.0.1:3017/");
-    await click("Enter Cher");
+    await click("Enter Clad");
+    await p.locator(".app.dark").waitFor();
+    const logo = p.locator(".clad-logo:visible").first();
+    assert.equal(await logo.getAttribute("src"), "/clad-white.png");
     await nav("Dashboard");
     await p.getByText("Wardrobe insights").waitFor();
     await p.evaluate(() => document.fonts.ready);
@@ -64,9 +67,14 @@ try {
       "67%",
     );
     await nav("Settings");
-    await click("Dark mode");
+    await click("General");
+    await click("Light mode");
     await click("Close");
-    await p.screenshot({ path: "/tmp/dashboard-dark-" + width + ".png" });
+    await p.screenshot({ path: "/tmp/dashboard-light-" + width + ".png" });
+    assert.equal(await logo.getAttribute("src"), "/clad-black.png");
+    await p.reload();
+    await click("Enter Clad");
+    await p.locator(".app:not(.dark)").waitFor();
     assert.deepEqual(errors, []);
     console.log("Dashboard passed", width);
     await p.close();

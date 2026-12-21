@@ -1,0 +1,178 @@
+.dialog.settings-dialog {
+  width: min(820px, 100%);
+  padding: 0;
+  overflow: hidden;
+  height: min(700px, 90dvh);
+}
+.settings-shell {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  height: 100%;
+  font-size: 15px;
+}
+.settings-index {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 22px 14px;
+  overflow: auto;
+}
+.settings-index h2 {
+  padding: 0 12px;
+}
+.settings-index nav {
+  margin-top: 24px;
+  gap: 5px;
+}
+.settings-index nav button {
+  font: 500 15px/1.5 var(--ui-font);
+  text-align: left;
+  padding: 13px;
+}
+.settings-index nav button[aria-current="page"] {
+  color: var(--grape);
+  background: var(--wash);
+}
+.settings-index small,
+.settings-shell .settings-mobile {
+  display: none;
+}
+.settings-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.settings-content > .split {
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-scroll {
+  padding: 22px 26px 32px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overscroll-behavior: contain;
+}
+.settings-scroll > * {
+  flex-shrink: 0;
+}
+.settings-scroll h3 {
+  font: 600 16px/1.4 var(--ui-font);
+  margin: 0;
+}
+.settings-scroll > h3:not(:first-child),
+.provider-keys {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 20px;
+}
+.settings-scroll p {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.settings-scroll label:not(.btn) {
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings-scroll input,
+.settings-scroll select {
+  font-weight: 400;
+  max-width: 100%;
+}
+.settings-scroll .row input {
+  min-width: 0;
+}
+.settings-scroll > .row button {
+  min-height: 42px;
+}
+.profile-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  gap: 12px;
+}
+.provider-keys,
+.key-block form {
+  display: grid;
+  gap: 12px;
+}
+.key-block {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px;
+}
+.key-block .split > div {
+  flex: 1;
+}
+.key-block svg {
+  color: var(--grape);
+}
+.key-block small {
+  display: block;
+}
+.key-block form {
+  margin-top: 12px;
+}
+.key-block button {
+  padding: 8px 12px;
+}
+@media (max-width: 680px) {
+  .dialog.settings-dialog {
+    height: min(780px, 94dvh);
+    padding: 0;
+  }
+  .settings-shell {
+    display: flex;
+    flex-direction: column;
+  }
+  .settings-shell .settings-mobile {
+    display: inline-flex;
+  }
+  .settings-shell[data-root="true"] .settings-content,
+  .settings-shell[data-root="false"] .settings-index {
+    display: none;
+  }
+  .settings-index {
+    background: var(--paper);
+    border: none;
+    padding: 18px 12px;
+  }
+  .settings-index small {
+    display: block;
+    margin-top: 3px;
+    font-weight: 400;
+    line-height: 1.4;
+  }
+  .settings-index nav button {
+    font-size: 16px;
+    padding: 16px 10px;
+    gap: 12px;
+  }
+  .settings-index nav button[aria-current="page"] {
+    background: transparent;
+    color: var(--ink);
+  }
+  .settings-index nav button span {
+    flex: 1;
+  }
+  .settings-index nav svg {
+    color: var(--grape);
+  }
+  .settings-index nav svg:last-child {
+    color: var(--muted);
+    width: 15px;
+  }
+  .settings-content > .split {
+    padding: 14px 10px;
+  }
+  .settings-scroll {
+    padding: 18px 16px 32px;
+  }
+  .profile-fields {
+    grid-template-columns: minmax(0, 1fr) 74px;
+  }
+  .key-block {
+    padding: 10px;
+  }
+}

@@ -8,10 +8,31 @@ try {
     viewport: { width: 390, height: 844 },
     permissions: [],
   });
+  p.setDefaultTimeout(9000);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
+  let calls = 0;
+  await p.route("**/api/ai", async (route) => {
+    const req = route.request().postDataJSON();
+    assert.equal(req.task, "tag");
+    assert.equal(req.provider, "Gemini");
+    assert.equal(req.images.length, 1);
+    calls++;
+    await route.fulfill({
+      json: {
+        name: "Navy Oxford",
+        cat: "Tops",
+        brand: "Clad",
+        color: "Navy",
+        type: "Shirt",
+        material: "Woven",
+        style: "Classic",
+        uncertain: false,
+      },
+    });
+  });
   await p.goto("http://127.0.0.1:3017");
-  await p.getByRole("button", { name: "Enter Cher" }).click();
+  await p.getByRole("button", { name: "Enter Clad" }).click();
   const click = async (name) =>
     p.getByRole("button", { name, exact: true }).first().click();
   await click("Open navigation");
@@ -19,7 +40,7 @@ try {
   await click("Add pieces");
   await click("Camera");
   await p.getByText(/Camera unavailable/).waitFor({ timeout: 3500 });
-  const sample = readFileSync("public/cher.png");
+  const sample = readFileSync("public/clad.png");
   const load = (n) =>
     p.getByLabel("Upload photos").setInputFiles(
       Array.from({ length: n }, (_, i) => ({
@@ -29,26 +50,53 @@ try {
       })),
     );
   await load(1);
-  await p.getByPlaceholder("Item name").fill("Discard me");
-  p.once("dialog", (d) => d.accept());
-  await click("Close");
-  assert.equal(await p.getByText("Discard me").count(), 0);
-  await click("Add pieces");
-  await load(30);
-  await p.getByText("Approve 30 and save").waitFor();
+  await p.getByPlaceholder("Item name").fill("Saved draft");
   await click("erase");
   await p.locator("canvas").click({ position: { x: 105, y: 55 } });
   await click("Undo brush");
-  await click("Approve 30 and save");
-  await p.getByText("Other item", { exact: false }).first().waitFor();
+  await click("Save & exit");
   await p.reload();
-  await p.getByRole("button", { name: "Enter Cher" }).click();
+  await click("Enter Clad");
   await click("Open navigation");
   await click("Closet");
-  assert.equal(await p.locator(".grid button").count(), 38);
+  await click("Add pieces");
+  await click("Resume sprint");
+  assert.equal(
+    await p.getByPlaceholder("Item name").inputValue(),
+    "Saved draft",
+  );
+  p.once("dialog", (d) => d.accept());
+  await click("Discard sprint");
+  await click("Enable Gemini identification");
+  await p.getByText("Disable Gemini identification").waitFor();
+  await load(30);
+  await p.getByText("Approve 30 and save").waitFor({ timeout: 30000 });
+  assert.equal(calls, 1);
+  assert.equal(await p.getByText("Approve 30 and save").isDisabled(), true);
+  await p.locator(".sprint-strip button").nth(1).click();
+  await click("Skip all identical photos");
+  await p.locator(".sprint-strip button").first().click();
+  assert.equal(
+    await p.getByLabel("brand", { exact: true }).inputValue(),
+    "Clad",
+  );
+  await click("Approve 1 and save");
+  await p.getByText("Navy Oxford").first().waitFor();
+  await p.reload();
+  await click("Enter Clad");
+  await click("Open navigation");
+  await click("Closet");
+  assert.equal(await p.locator(".grid button").count(), 9);
+  await click("Add pieces");
+  await load(1);
+  await p.getByText(/Possible duplicate/).waitFor();
+  await click("Keep both");
+  await click("Approve 1 and save");
+  await p.locator(".grid button").nth(9).waitFor();
+  assert.equal(calls, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "Camera denial, cancellation, 30 test images, brush, undo and 38 retained pieces passed",
+    "Sprint passed: camera denial, brush, resume, 30 photos, Gemini mock, duplicate skip and override.",
   );
 } finally {
   await browser.close();

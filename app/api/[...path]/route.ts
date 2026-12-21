@@ -1,8 +1,14 @@
+import { providerKeys } from "../../../lib/session-keys";
 import { NextRequest, NextResponse } from "next/server";
 import { Pool } from "pg";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { jwtVerify, createRemoteJWKSet } from "jose";
-import { requestSchema, runAI } from "../../../lib/ai";
+import {
+  ProviderError,
+  geminiChatError,
+  requestSchema,
+  runAI,
+} from "../../../lib/ai";
 export const maxDuration = 300;
 const e = process.env,
   base = e.APP_URL,
@@ -28,48 +34,184 @@ async function route(req: NextRequest) {
   const deny = () =>
     json(
       {
-        error:
-          "Access unavailable. Check your invitation and account settings.",
+        error: "Access unavailable. Check Google sign-in and account settings.",
       },
       403,
     );
+  const tagEnabled =
+    req.cookies.get("clad-sprint")?.value === hash("sprint:" + session);
+  function allowTag(consent: unknown, available: boolean) {
+    if (typeof consent !== "boolean" || (consent && !available)) return deny();
+    const response = json({ tagEnabled: consent });
+    response.cookies.set(
+      "clad-sprint",
+      consent ? hash("sprint:" + session) : "",
+      {
+        httpOnly: true,
+        secure: !!base,
+        sameSite: "strict",
+        path: "/api",
+        maxAge: consent ? 31536000 : 0,
+      },
+    );
+    return response;
+  }
   const demo =
     !base &&
     !e.DATABASE_URL &&
     ["127.0.0.1:3017", "localhost:3017"].includes(
       req.headers.get("host") || "",
     );
-  if (!base || !e.DATABASE_URL)
-    return path === "session" ? json({ demo }) : deny();
+  if (!base || !e.DATABASE_URL) {
+    if (!demo) return path === "session" ? json({ demo: false }) : deny();
+    const credentials = providerKeys(req, "local");
+    const { gemini, openai, personalKeys } = credentials.status();
+    const chatEnabled = gemini && req.cookies.get("clad-chat")?.value === "yes";
+    const approved = req.cookies.get("clad-try-on")?.value;
+    const tryOnProvider =
+      approved === "Gemini" && gemini
+        ? "Gemini"
+        : approved === "OpenAI" && openai
+          ? "OpenAI"
+          : null;
+    if (path === "session")
+      return json({
+        demo,
+        gemini,
+        openai,
+        personalKeys,
+        chatEnabled,
+        tagEnabled,
+        tryOnProvider,
+      });
+    if (
+      req.method !== "POST" ||
+      req.headers.get("origin") !== "http://" + req.headers.get("host") ||
+      req.headers.get("content-type") !== "application/json"
+    )
+      return deny();
+    if (path === "sprint-consent")
+      return allowTag((await req.json()).consent, gemini);
+    if (path === "keys") return credentials.update(await req.json());
+    if (path === "consent" || path === "try-on-consent") {
+      const { consent, provider } = await req.json();
+      const photos = path === "try-on-consent";
+      if (typeof consent !== "boolean") return deny();
+      if (
+        consent &&
+        !(photos
+          ? provider === "Gemini"
+            ? gemini
+            : provider === "OpenAI" && openai
+          : gemini)
+      )
+        return deny();
+      const response = json(
+        photos
+          ? { tryOnProvider: consent ? provider : null }
+          : { chatEnabled: consent },
+      );
+      response.cookies.set(
+        photos ? "clad-try-on" : "clad-chat",
+        consent ? (photos ? provider : "yes") : "",
+        {
+          httpOnly: true,
+          sameSite: "strict",
+          path: "/api",
+          maxAge: consent ? 31536000 : 0,
+        },
+      );
+      return response;
+    }
+    if (path !== "ai") return deny();
+    const job = requestSchema.safeParse(await req.json());
+    if (!job.success) return deny();
+    const { task, provider, images } = job.data;
+    if (task === "tag") {
+      if (
+        !tagEnabled ||
+        !gemini ||
+        provider !== "Gemini" ||
+        images.length !== 1
+      )
+        return deny();
+    } else if (task === "style") {
+      if (!chatEnabled || provider !== "Gemini" || images.length) return deny();
+    } else if (
+      (task !== "render" && task !== "judge") ||
+      provider !== tryOnProvider ||
+      images.length < (task === "render" ? 2 : 3)
+    )
+      return deny();
+    try {
+      return json(await runAI(job.data, credentials.keys[provider]));
+    } catch (error) {
+      if (task === "tag")
+        return json({ error: "Couldn’t identify this piece." }, 502);
+      if (task === "style") return json({ error: geminiChatError(error) }, 502);
+      const status = error instanceof ProviderError ? error.status : 0;
+      const reason =
+        status === 429
+          ? "Rate or quota limit reached."
+          : status === 404
+            ? "Model unavailable."
+            : status === 401 || status === 403
+              ? "Check your API key and model access."
+              : "Please try again.";
+      return json(
+        {
+          error:
+            provider +
+            " couldn’t " +
+            (task === "render" ? "generate" : "verify") +
+            " this try-on. " +
+            reason,
+        },
+        502,
+      );
+    }
+  }
   const callback = base + "/api/callback";
+  const providers = [
+    ...(e.GOOGLE_ID && e.GOOGLE_SECRET ? ["Google"] : []),
+    ...(e.APPLE_ID && e.APPLE_SECRET && base.startsWith("https:")
+      ? ["Apple"]
+      : []),
+  ];
+  const signInError = (code: string) =>
+    NextResponse.redirect(base + "/?signin=" + code, 303);
   const member = (
     await db.query(
       "select m.id,m.consent from members m join sessions s on s.member=m.id where s.token=$1 and enabled and s.expires>now()",
       [session],
     )
   ).rows[0];
+  const credentials = providerKeys(req, session);
   if (path === "session")
     return json({
       member,
-      openai: !!e.OPENAI_API_KEY,
-      gemini: !!e.GEMINI_API_KEY,
+      providers,
+      tagEnabled,
+      ...(member ? credentials.status() : {}),
       gmail: e.ENABLE_GMAIL === "true",
     });
   if (path === "callback") {
     const args =
       req.method === "POST" ? await req.formData() : req.nextUrl.searchParams;
     const state = String(args.get("state"));
-    if (!state || state !== req.cookies.get("flow")?.value) return deny();
+    if (!state || state !== req.cookies.get("flow")?.value)
+      return signInError("expired");
     const flow = (
       await db.query(
         "delete from flows where token=$1 and expires>now() returning *",
         [hash(state)],
       )
     ).rows[0];
-    if (!flow) return deny();
+    if (!flow) return signInError("expired");
     const a = flow.provider === "apple",
       client_id = (a ? e.APPLE_ID : e.GOOGLE_ID)!,
       client_secret = (a ? e.APPLE_SECRET : e.GOOGLE_SECRET)!;
+    if (args.get("error") || !args.get("code")) return signInError("cancelled");
     const result = await fetch(
       a
         ? "https://appleid.apple.com/auth/token"
@@ -86,10 +228,11 @@ async function route(req: NextRequest) {
         cache: "no-store",
       },
     );
-    if (!result.ok) return deny();
+    if (!result.ok) return signInError("provider");
     const data = await result.json();
     if (flow.member) {
-      if (member?.id !== flow.member || !data.access_token) return deny();
+      if (member?.id !== flow.member || !data.access_token)
+        return signInError("expired");
       const res = NextResponse.redirect(
         base + "/?connected=" + flow.provider,
         303,
@@ -109,7 +252,8 @@ async function route(req: NextRequest) {
         : ["https://accounts.google.com", "accounts.google.com"],
       audience: client_id,
     });
-    if (!payload.sub || payload.nonce !== hash(state)) return deny();
+    if (!payload.sub || payload.nonce !== hash(state))
+      return signInError("expired");
     const identity = flow.provider + ":" + payload.sub;
     let id = (
       await db.query("select id from members where identity=$1 and enabled", [
@@ -119,11 +263,11 @@ async function route(req: NextRequest) {
     if (!id)
       id = (
         await db.query(
-          "with redeemed as (update invites set used=true where token=$1 and not used and expires>now() returning token) insert into members(id,identity) select $2,$3 from redeemed returning id",
-          [flow.invitation, randomUUID(), identity],
+          "insert into members(id,identity) values($1,$2) on conflict(identity) do update set identity=excluded.identity returning id",
+          [randomUUID(), identity],
         )
       ).rows[0]?.id;
-    if (!id) return deny();
+    if (!id) return signInError("account");
     const sid = token();
     await db.query("insert into sessions(token,member) values($1,$2)", [
       hash(sid),
@@ -153,15 +297,11 @@ async function route(req: NextRequest) {
       return deny();
     const state = token(),
       client_id = a ? e.APPLE_ID : e.GOOGLE_ID;
-    if (!client_id) return deny();
+    if (!client_id || !providers.includes(a ? "Apple" : "Google"))
+      return deny();
     await db.query(
-      "insert into flows(token,provider,invitation,member) values($1,$2,$3,$4)",
-      [
-        hash(state),
-        kind,
-        hash(body.invitation || ""),
-        connect ? member.id : null,
-      ],
+      "insert into flows(token,provider,member) values($1,$2,$3)",
+      [hash(state), kind, connect ? member.id : null],
     );
     const params = new URLSearchParams({
       client_id,
@@ -188,10 +328,17 @@ async function route(req: NextRequest) {
     return res;
   }
   if (!member) return deny();
+  if (path === "sprint-consent")
+    return allowTag(
+      body.consent,
+      member.consent && credentials.status().gemini,
+    );
+  if (path === "keys") return credentials.update(body);
   if (path === "logout" || path === "disconnect") {
     const res = json({ ok: true });
     if (path === "logout") {
       await db.query("delete from sessions where token=$1", [session]);
+      credentials.clear();
       res.cookies.delete("cher");
     }
     for (const k of ["calendar", "gmail"])
@@ -274,11 +421,19 @@ async function route(req: NextRequest) {
   }
   if (path === "ai" && member.consent) {
     const job = requestSchema.parse(body);
+    if (
+      job.task === "tag" &&
+      (!tagEnabled ||
+        !credentials.status().gemini ||
+        job.provider !== "Gemini" ||
+        job.images.length !== 1)
+    )
+      return deny();
     await db.query(
       "insert into usage(day,provider,task) values(current_date,$1,$2) on conflict(day,provider,task) do update set calls=usage.calls+1",
       [job.provider, job.task],
     );
-    return json(await runAI(job));
+    return json(await runAI(job, credentials.keys[job.provider]));
   }
   return deny();
 }

@@ -1,11 +1,13 @@
+import "@fontsource/italiana/latin-400.css";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/bodoni-moda/latin-600-italic.css";
 import "./style.css";
 import LogoReveal from "./logo-reveal";
+export const viewport = { themeColor: "#18171d" };
 export const metadata = {
-  title: "Cher • Personal stylist",
+  title: "Clad — Styled by Cher",
   description: "Your digital closet and personal stylist",
   icons: {
     icon: [
@@ -19,7 +21,7 @@ export const metadata = {
       type: "image/png",
     },
   },
-  appleWebApp: { capable: true, title: "Cher" },
+  appleWebApp: { capable: true, title: "Clad" },
   manifest: "/manifest.webmanifest",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -27,7 +29,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <html lang="en">
       <body>
         <LogoReveal />
-        <div id="cher-content">{children}</div>
+        <div id="clad-content">{children}</div>
       </body>
     </html>
   );

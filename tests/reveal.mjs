@@ -7,8 +7,8 @@ try {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   const url = "http://127.0.0.1:3017/";
-  const intro = p.getByRole("button", { name: "Skip Cher intro" });
-  const enter = p.getByRole("button", { name: "Enter Cher" });
+  const intro = p.getByRole("button", { name: "Skip Clad intro" });
+  const enter = p.getByRole("button", { name: "Enter Clad" });
   const playing = () =>
     p.waitForFunction(() => {
       const v = document.querySelector(".logo-reveal video");
@@ -22,7 +22,7 @@ try {
     path: "/tmp/landing-mobile.png",
     animations: "disabled",
   });
-  assert.ok(await p.locator("#cher-content").evaluate((el) => el.inert));
+  assert.ok(await p.locator("#clad-content").evaluate((el) => el.inert));
   await enter.click();
   const input = p.getByPlaceholder("Ask Cher anything…");
   await input.fill("Keep this draft");
@@ -50,6 +50,22 @@ try {
   await p.screenshot({ path: "/tmp/landing-wide.png", animations: "disabled" });
   await enter.click();
   await input.waitFor();
+  const failure = await b.newPage({
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "reduce",
+  });
+  await failure.route("**/api/session", (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
+  await failure.goto(url);
+  await failure.getByRole("button", { name: "Enter Clad" }).click();
+  await failure.getByText(/Unable to open the local closet/).waitFor();
+  const brand = failure.getByRole("img", { name: "Clad" });
+  assert.equal(await brand.getAttribute("src"), "/clad-white.png");
+  await brand.evaluate((img) => img.decode());
+  assert.doesNotMatch(await failure.locator(".auth").innerText(), /Cher/);
+  await failure.screenshot({ path: "/tmp/clad-error.png" });
+  await failure.close();
   assert.deepEqual(errors, []);
   console.log(
     "Startup, natural end, active use, idle replay, draft and focus, offline playback and skip passed.",

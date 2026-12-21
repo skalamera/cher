@@ -2,6 +2,7 @@
   --ink-purple: #8560c7;
   --soft-purple: #c5acf5;
   --ring-base: #eeeaf4;
+  font-family: var(--ui-font);
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
   padding-bottom: 24px;
@@ -38,7 +39,7 @@
 }
 .insights h2 {
   font-size: 27px;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.015em;
 }
 .insights h2 svg {
   color: var(--ink-purple);
@@ -83,10 +84,8 @@
   width: 17px;
 }
 .insights strong {
-  font:
-    400 39px/1.18 Georgia,
-    serif;
-  letter-spacing: -0.045em;
+  font: 400 39px/1.18 var(--main-font);
+  letter-spacing: -0.015em;
   margin: 6px 0;
 }
 .dash-columns {

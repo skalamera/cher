@@ -53,7 +53,7 @@ export default function LogoReveal() {
   useEffect(() => {
     if (inApp) return;
     const previous = document.activeElement;
-    const app = document.getElementById("cher-content")!;
+    const app = document.getElementById("clad-content")!;
     app.inert = true;
     return () => {
       app.inert = false;
@@ -93,20 +93,20 @@ export default function LogoReveal() {
     <div
       className="logo-reveal"
       role="dialog"
-      aria-label="Welcome to Cher"
+      aria-label="Welcome to Clad"
       aria-modal="true"
     >
       <img
         className="reveal-frame"
-        src="/cher-reveal-violet.webp"
-        alt="Cher"
+        src="/clad-reveal.webp"
+        alt="Clad"
         fetchPriority="high"
       />
       {stage === "intro" ? (
         <button
           ref={skip}
           className="skip-intro"
-          aria-label="Skip Cher intro"
+          aria-label="Skip Clad intro"
           onClick={() => setStage("landing")}
           onKeyDown={(e) => {
             if (e.key === "Escape") setStage("landing");
@@ -123,7 +123,7 @@ export default function LogoReveal() {
             onError={() => setStage("landing")}
           >
             <source
-              src="/cher-reveal-violet.mp4"
+              src="/clad-reveal.mp4"
               type="video/mp4"
               media="(prefers-reduced-motion: no-preference)"
             />
@@ -131,25 +131,28 @@ export default function LogoReveal() {
           <span>Skip ›</span>
         </button>
       ) : (
-        <button
-          ref={enter}
-          className="enter-cher"
-          onClick={() => setStage("app")}
-        >
-          <span>
-            Enter <em>Cher</em>
-          </span>
-          <svg
-            viewBox="0 0 32 18"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+        <>
+          <p className="reveal-credit">Your closet, styled by Cher</p>
+          <button
+            ref={enter}
+            className="enter-clad"
+            onClick={() => setStage("app")}
           >
-            <path d="M2 9h27M21 2c2 3.6 4.7 5.7 8 7-3.3 1.3-6 3.4-8 7" />
-          </svg>
-        </button>
+            <span>
+              Enter <em>Clad</em>
+            </span>
+            <svg
+              viewBox="0 0 32 18"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M2 9h27M21 2c2 3.6 4.7 5.7 8 7-3.3 1.3-6 3.4-8 7" />
+            </svg>
+          </button>
+        </>
       )}
     </div>
   );

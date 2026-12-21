@@ -51,19 +51,31 @@ import {
   renderLook,
   AI,
   context,
+  deviceCity,
   lookup,
   relevant,
   bounds,
 } from "../lib/client";
+import { profileReply } from "../lib/profile";
 import { Pic } from "./pic";
+import {
+  SettingsFrame,
+  ProviderKeys,
+  isSettings,
+  type KeyStatus,
+} from "./settings";
+import { RecentChats } from "./recent-chats";
 import { Dashboard } from "./dashboard";
 import { Sprint, CameraInput, canvas, small } from "./capture";
-type Session = {
+import { FirstRun } from "./onboarding";
+type Session = KeyStatus & {
   demo?: boolean;
+  providers?: string[];
   member?: { id: string; consent: boolean };
   gmail?: boolean;
-  openai?: boolean;
-  gemini?: boolean;
+  chatEnabled?: boolean;
+  tagEnabled?: boolean;
+  tryOnProvider?: Data["provider"] | null;
 };
 function Star() {
   return (
@@ -72,17 +84,35 @@ function Star() {
     </svg>
   );
 }
-function Brand() {
+function TryOnLoading() {
   return (
-    <span className="brand">
-      Cher
-      <Star />
-    </span>
+    <div
+      className="try-on-loading"
+      role="status"
+      aria-label="Generating your full-body try-on"
+    >
+      <video autoPlay loop muted playsInline aria-hidden="true">
+        <source src="/try-on_animation.mp4" type="video/mp4" />
+      </video>
+      <span>Generating your full-body try-on…</span>
+    </div>
+  );
+}
+function Brand({ dark = true, mobile = false }) {
+  return (
+    <img
+      className={mobile ? "mobile clad-logo" : "clad-logo"}
+      src={dark ? "/clad-white.png" : "/clad-black.png"}
+      alt="Clad"
+      width={mobile ? 78 : 112}
+      height={mobile ? 52 : 75}
+    />
   );
 }
 export default function Home() {
   const [session, setSession] = useState<Session>(),
     [data, setData] = useState<Data>(),
+    [loginError, setLoginError] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
     (async () => {
@@ -96,15 +126,29 @@ export default function Home() {
           ? await api("session")
           : { demo: localStorage.last === "demo", offline: true };
         setSession(s);
+        const reason = new URLSearchParams(location.search).get("signin");
+        if (reason)
+          setLoginError(
+            reason === "cancelled"
+              ? "Sign-in cancelled. You can try again."
+              : reason === "expired"
+                ? "Sign-in expired. Please try again."
+                : "Couldn’t verify your account. Check the OAuth client configuration.",
+          );
         const user = s.demo
           ? "demo"
           : s.member?.id || (s.offline && localStorage.last);
         if (user) {
           const d = await read(user);
-          if (!d && s.offline) throw Error("Reconnect to open Cher.");
+          if (!d && s.offline) throw Error("Reconnect to open Clad.");
           localStorage.last = user;
-          const ready = d || initial(s.demo);
-          if (!d) await write(user, ready);
+          const ready = d ? { ...d } : initial(s.demo);
+          // Older closets stored the original light default without a preference marker.
+          if (!ready.themeVersion) {
+            ready.dark = true;
+            ready.themeVersion = 1;
+          }
+          if (!d || !d.themeVersion) await write(user, ready);
           setData(ready);
         }
       } catch {
@@ -116,16 +160,20 @@ export default function Home() {
   }, []);
   if (data && session) return <Closet s={session} start={data} />;
   return (
-    <div className="auth">
+    <div className="auth dark">
       <Brand />
       {error ||
         (!session ? (
           "Opening your closet…"
         ) : (
           <>
-            <h1>Your personal stylist</h1>
-            <p>Sign in with your invitation or return to your closet.</p>
-            {["Google", "Apple"].map((n) => (
+            <h1>Your closet, styled by Cher</h1>
+            <p>Sign in with Google to open your local closet.</p>
+            {loginError && <p role="alert">{loginError}</p>}
+            {!session.providers?.length && (
+              <small>Sign-in is awaiting provider setup.</small>
+            )}
+            {session.providers?.map((n) => (
               <button
                 key={n}
                 onClick={async () => {
@@ -134,20 +182,23 @@ export default function Home() {
                       (
                         await api("login", {
                           kind: n.toLowerCase(),
-                          invitation: new URLSearchParams(
-                            location.hash.slice(1),
-                          ).get("invite"),
                         })
                       ).url,
                     );
                   } catch {
-                    setError(
-                      "Sign-in requires configured credentials and an invitation.",
+                    setLoginError(
+                      "Sign-in requires a configured Google OAuth client.",
                     );
                   }
                 }}
+                aria-label={"Continue with " + n}
+                className={n === "Google" ? "google-signin" : undefined}
               >
-                Continue with {n}
+                {n === "Google" ? (
+                  <img src="/sign-in-with-google.svg" alt="" />
+                ) : (
+                  "Continue with " + n
+                )}
               </button>
             ))}
           </>
@@ -155,7 +206,8 @@ export default function Home() {
     </div>
   );
 }
-function Closet({ s, start }: { s: Session; start: Data }) {
+function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
+  const [s, setSession] = useState(initialSession);
   const demo = !!s.demo,
     user = demo ? "demo" : s.member?.id || localStorage.last;
   const [d, setData] = useState(start),
@@ -163,10 +215,16 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     [view, setView] = useState("Today"),
     [side, setSide] = useState(true),
     [drawer, setDrawer] = useState(false),
-    [modal, setModal] = useState(!start.name ? "Settings" : ""),
+    [savingSprint, setSavingSprint] = useState(false),
+    [modal, setModal] = useState(""),
     [text, setText] = useState(""),
     [msg, setMsg] = useState(""),
     [busy, setBusy] = useState(""),
+    [approvedImages, setApprovedImages] = useState(s.tryOnProvider ?? null),
+    [imageChoice, setImageChoice] = useState<Data["provider"]>(
+      s.tryOnProvider ?? (s.gemini ? "Gemini" : s.openai ? "OpenAI" : "Gemini"),
+    ),
+    [demoChat, setDemoChat] = useState(!!s.chatEnabled),
     [consent, setConsent] = useState(!!s.member?.consent),
     consented = useRef(consent),
     [today, setToday] = useState(date()),
@@ -180,12 +238,14 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     [idx, setIdx] = useState(0),
     [pass, setPass] = useState(""),
     [access, setAccess] = useState(""),
+    [calendarConnected, setCalendarConnected] = useState(false),
     [angle, setAngle] = useState(0),
     [refInput, setRefInput] = useState(""),
     [showMenu, setShowMenu] = useState(false),
     [returned, setReturned] = useState("Today");
   useEffect(() => {
     if (modal) setDrawer(false);
+    if (modal === "Models" && approvedImages) setImageChoice(approvedImages);
   }, [modal]);
   const main = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
@@ -197,18 +257,31 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     logged = d.worn.some(
       (a) => a.day === today && key(a.ids) === key(selected),
     );
+  const imageProvider = demo
+    ? approvedImages
+    : consent
+      ? (d.tryOnModel ?? d.provider)
+      : null;
+  const previewKey = (ids: string[]) => imageProvider + ":" + key(ids);
+  const tryOnBusy = /preview|try-on/i.test(busy);
   const demoLook = demo && key(selected) === "0|1|2|3" && !d.refs[0],
-    preview = d.previews[key(selected)];
+    cached = imageProvider ? d.previews[previewKey(selected)] : undefined,
+    preview = typeof cached === "string" ? cached : cached?.image,
+    warning = typeof cached === "object" ? cached.warning : undefined;
   const save = useCallback(
-    (patch: Partial<Data>) => {
+    (patch: Partial<Data>, clearDraft = false) => {
       const nd = { ...latest.current, ...patch };
       latest.current = nd;
       setData(nd);
-      write(user, nd).catch(() =>
+      write(user, nd, clearDraft).catch(() =>
         setMsg("Local save failed. Export a backup now and check storage."),
       );
     },
     [user],
+  );
+  const [firstRun, setFirstRun] = useState(
+    !start.name ||
+      (start.onboardingProgress !== undefined && start.onboardingProgress < 7),
   );
   function go(v: string) {
     setMsg("");
@@ -235,6 +308,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
   function run(label: string, job: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
+    setMsg("");
     setBusy(label);
     job()
       .catch((e) => setMsg(e.message || "Could not finish. Try again."))
@@ -247,40 +321,85 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     if (!consented.current || demo)
       throw Error(
         demo
-          ? "Live AI requires a configured invitation. This demo uses local suggestions."
-          : "Enable AI in Settings first.",
+          ? "Live AI requires a configured local sign-in. This demo uses local suggestions."
+          : "Enable AI in Settings → Models first.",
       );
     return api("ai", {
-      provider: latest.current.provider,
+      provider:
+        task === "render" || task === "judge"
+          ? (latest.current.tryOnModel ?? latest.current.provider)
+          : latest.current.provider,
       task,
       context: JSON.stringify(ctx),
       images,
     });
   };
-  async function previewFor(ids: string[]) {
+  async function previewFor(ids: string[], retry = false) {
     if (!ids.length) return;
-    if (demo) {
+    if (!imageProvider) {
+      setModal("Models");
       setMsg(
-        key(ids) === "0|1|2|3"
-          ? "Sample preview ready."
-          : "This demo shows cutouts. Personal try-ons require a configured provider.",
+        demo
+          ? "Enable virtual try-on in Settings → Models first."
+          : "Enable AI processing in Settings → Models first.",
       );
       return;
     }
     const state = latest.current;
-    if (state.previews[key(ids)] || !state.refs[0]) {
-      if (!state.refs[0])
-        setMsg("Add your front photo in Settings to see a try-on.");
+    if (!state.refs[0]) {
+      setAngle(0);
+      setModal("Profile");
       return;
     }
-    const image = await renderLook(state, ids, ai);
-    if (consented.current && latest.current.refs === state.refs)
-      save({ previews: { ...latest.current.previews, [key(ids)]: image } });
+    const cacheKey = previewKey(ids);
+    const previous = state.previews[cacheKey];
+    if (previous && !retry) return;
+    const generate: AI = demo
+      ? (task, ctx, images) =>
+          api("ai", {
+            provider: imageProvider,
+            task,
+            context: JSON.stringify(ctx),
+            images,
+          })
+      : ai;
+    const image = await renderLook(
+      state,
+      ids,
+      generate,
+      small,
+      typeof previous === "object" ? previous.warning : "",
+    );
+    if (
+      (demo || consented.current) &&
+      latest.current.refs === state.refs &&
+      latest.current.items === state.items
+    )
+      save({ previews: { ...latest.current.previews, [cacheKey]: image } });
   }
+  const reviewNote = warning && (
+    <div className="preview-note" role="status">
+      <strong>Check this preview</strong>
+      <p>{warning}</p>
+      {view === "Today" && (
+        <button
+          disabled={!!busy}
+          onClick={() =>
+            run("Creating preview…", () => previewFor(selected, true))
+          }
+        >
+          <RefreshCw />
+          Try again
+        </button>
+      )}
+    </div>
+  );
   async function recommend(which: string, force = false) {
     const state = latest.current;
     if (!state.items.length || (!force && state.plans[which])) return;
     const ctx = await context(state, which, demo);
+    if (ctx.place && ctx.place !== state.weatherCity)
+      save({ weatherCity: ctx.place });
     const r = demo
       ? null
       : await style(
@@ -304,8 +423,8 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     });
     if (which === today) {
       setSelected(looks[0]);
-      setBusy("Checking your try-on…");
-      if (!demo) await previewFor(looks[0]);
+      setBusy("Generating full-body try-on…");
+      if (state.refs[0] && imageProvider) await previewFor(looks[0]);
     }
   }
   async function daily() {
@@ -396,16 +515,22 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     return () => clearTimeout(t);
   }, [msg]);
   useEffect(() => {
-    if (modal !== "Settings") setPass("");
+    if (modal !== "General") setPass("");
     if (modal === "Connectors" && !demo)
       api("events", bounds(today))
-        .then((r) =>
+        .then((r) => {
+          setCalendarConnected(!!r.connected);
           setAccess(
             (r.connected ? "Calendar connected" : "Calendar disconnected") +
               (r.mail ? " · Gmail connected" : ""),
-          ),
-        )
-        .catch(() => setAccess("Reconnect to refresh permissions."));
+          );
+        })
+        .catch((e) => {
+          setCalendarConnected(false);
+          setAccess(
+            e.message || "Couldn’t check Google Calendar. Reconnect to try again.",
+          );
+        });
   }, [modal]);
   useEffect(() => {
     if (view === "Chat") main.current?.scrollTo(0, main.current.scrollHeight);
@@ -443,7 +568,52 @@ function Closet({ s, start }: { s: Session; start: Data }) {
         ],
       });
   }
-  function answer(q: string, response: string, ids?: string[]) {
+  function updateChats(chats: Data["chats"], onSaved?: () => void) {
+    run("Saving chats…", async () => {
+      const previous = latest.current;
+      const next = { ...previous, chats };
+      await write(user, next);
+      if (latest.current === previous) {
+        latest.current = next;
+        setData(next);
+      } else {
+        // Preserve unrelated edits made while IndexedDB was writing.
+        save({ chats });
+      }
+      onSaved?.();
+    });
+  }
+  function removeChats(target?: Data["chats"][number]) {
+    if (running.current) return;
+    const question = target
+      ? "Delete “" + target.title + "” from this device?"
+      : "Clear all chats from this device?";
+    if (
+      !confirm(
+        question +
+          " Your closet, outfit history and saved memories will stay. This can’t be undone.",
+      )
+    )
+      return;
+    updateChats(
+      target ? latest.current.chats.filter((c) => c.id !== target.id) : [],
+      () => {
+        if (chat && (!target || target.id === chat)) {
+          setChat("");
+          if (view === "Chat") {
+            setSelected([]);
+            setText("");
+          }
+        }
+      },
+    );
+  }
+  function answer(
+    q: string,
+    response: string,
+    ids?: string[],
+    localOnly = false,
+  ) {
     const chats = latest.current.chats,
       thread = chats.find((c) => c.id === chat) || {
         id: uid(),
@@ -454,8 +624,8 @@ function Closet({ s, start }: { s: Session; start: Data }) {
       ...thread,
       messages: [
         ...thread.messages,
-        { user: true, text: q },
-        { user: false, text: response, ids },
+        { user: true, text: q, localOnly },
+        { user: false, text: response, ids, localOnly },
       ],
     };
     save({ chats: [next, ...chats.filter((c) => c.id !== next.id)] });
@@ -521,7 +691,31 @@ function Closet({ s, start }: { s: Session; start: Data }) {
       answer(q, "I’ll remember that. You can change it in Memory.");
       return;
     }
-    if (demo || !consent) {
+    const localReply = profileReply(d, q, !!current?.messages.length);
+    if (localReply) {
+      answer(q, localReply, undefined, true);
+      return;
+    }
+    if (demo ? !demoChat : !consent) {
+      const wardrobeRequest =
+        /\b(?:wear|wore|outfits?|looks?|style|pair|match|dress|suggest|goes with|go with|clothes|wardrobe|closet)\b/i.test(
+          q,
+        ) ||
+        d.items.some(
+          (i) => i.name && q.toLowerCase().includes(i.name.toLowerCase()),
+        );
+      if (!wardrobeRequest) {
+        answer(
+          q,
+          "I can suggest an outfit or check what you wore." +
+            (demo && !s.gemini
+              ? " I’m in local mode right now."
+              : " For a full conversation, enable " +
+                (demo ? "Gemini chat" : "AI processing") +
+                " in Settings under Models."),
+        );
+        return;
+      }
       if (!d.items.length) {
         answer(q, "Add your first piece in Closet to get started.");
         return;
@@ -553,16 +747,27 @@ function Closet({ s, start }: { s: Session; start: Data }) {
     }
     run("Cher is thinking…", async () => {
       const ctx = /weather|wear to|today|tomorrow|meeting|event/i.test(q)
-        ? await context(d, /tomorrow/i.test(q) ? date(1) : dayQ, false)
+        ? await context(d, /tomorrow/i.test(q) ? date(1) : dayQ, demo)
         : { weather: "", events: [] };
       const r = await style(
         d,
         q,
         dayQ,
-        ai,
+        demo
+          ? (task, context) =>
+              api("ai", {
+                provider: "Gemini",
+                task,
+                context: JSON.stringify(context),
+                images: [],
+              })
+          : ai,
         ctx,
         selected,
-        current?.messages.slice(-2).map((m) => m.text),
+        current?.messages
+          .filter((m) => !m.localOnly)
+          .slice(-2)
+          .map((m) => m.text),
       );
       if (r.memory && /\b(i|my|remember)\b/i.test(q)) note(r.memory, "Chat");
       answer(q, r.text, r.looks[0]);
@@ -651,6 +856,33 @@ function Closet({ s, start }: { s: Session; start: Data }) {
       ),
     );
   }
+  if (firstRun)
+    return (
+      <FirstRun
+        data={d}
+        dark={d.dark}
+        save={save}
+        aiAllowed={consent}
+        connectCalendar={async () => {
+          save({ onboardingProgress: 5 });
+          await write(user, latest.current);
+          location.assign((await api("login", { kind: "calendar" })).url);
+        }}
+        verifyCalendar={async () =>
+          !!(await api("events", bounds(today))).connected
+        }
+        allowAI={async () => {
+          await api("consent", { consent: true });
+          consented.current = true;
+          setConsent(true);
+        }}
+        finish={(addPieces) => {
+          save({ onboardingProgress: 7 });
+          setFirstRun(false);
+          if (addPieces) setModal("Add pieces");
+        }}
+      />
+    );
   return (
     <div
       className={
@@ -661,15 +893,9 @@ function Closet({ s, start }: { s: Session; start: Data }) {
       }
     >
       {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
-      <aside>
+      <aside inert={!!modal}>
         <header>
-          <img
-            className="cher-logo"
-            src="/cher-transparent.svg"
-            alt="Cher"
-            width="112"
-            height="75"
-          />
+          <Brand dark={d.dark} />
           <button
             aria-label="Collapse sidebar"
             className="icon"
@@ -692,7 +918,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
           }}
         >
           <SquarePen />
-          New chat
+          Ask Cher
         </button>
         <nav>
           {top.map(([name, Icon]) => (
@@ -706,22 +932,24 @@ function Closet({ s, start }: { s: Session; start: Data }) {
             </button>
           ))}
         </nav>
-        <section className="recent">
-          <small>Recent chats</small>
-          {d.chats.map((c) => (
-            <button
-              className={chat === c.id && view === "Chat" ? "active" : ""}
-              key={c.id}
-              onClick={() => {
-                go("Chat");
-                setChat(c.id);
-                setSelected(c.messages.at(-1)?.ids || []);
-              }}
-            >
-              {c.title}
-            </button>
-          ))}
-        </section>
+        <RecentChats
+          chats={d.chats}
+          active={view === "Chat" ? chat : ""}
+          busy={!!busy}
+          open={(c) => {
+            go("Chat");
+            setChat(c.id);
+            setSelected(c.messages.at(-1)?.ids || []);
+          }}
+          rename={(id, title) =>
+            updateChats(
+              latest.current.chats.map((c) =>
+                c.id === id ? { ...c, title } : c,
+              ),
+            )
+          }
+          remove={removeChats}
+        />
         <nav>
           <button onClick={() => setModal("Connectors")}>
             <Link2 />
@@ -732,7 +960,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
             Settings
           </button>
         </nav>
-        <button className="profile" onClick={() => setModal("Settings")}>
+        <button className="profile" onClick={() => setModal("Profile")}>
           <span>{d.name[0]?.toUpperCase() || "C"}</span>
           <div>
             {d.name || "Profile"}
@@ -741,7 +969,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
           <Ellipsis />
         </button>
       </aside>
-      <main>
+      <main inert={!!modal}>
         <header className="bar">
           <button
             className="icon mobile"
@@ -768,19 +996,20 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                 })
               : view === "Studio"
                 ? "Closet Studio"
-                : view}
+                : view === "Chat"
+                  ? "Ask Cher"
+                  : view}
           </span>
-          <img
-            className="mobile cher-logo"
-            src="/cher-transparent.svg"
-            alt="Cher"
-            width="78"
-            height="52"
-          />
+          <Brand dark={d.dark} mobile />
           <button className="weather" onClick={() => setModal("Connectors")}>
             <CloudSun />
             {plan?.weather?.split(" · ")[0] || "Weather"}
             <span className="desktop">{demo ? "Partly cloudy" : ""}</span>
+            {(d.geo ? d.weatherCity : d.city) && (
+              <span className="weather-city">
+                {d.geo ? d.weatherCity : d.city}
+              </span>
+            )}
           </button>
         </header>
         <div className="scroll" ref={main}>
@@ -826,6 +1055,8 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                       <div className={"portrait " + (demoLook ? "model" : "")}>
                         {preview ? (
                           <img src={preview} alt="Your generated try-on" />
+                        ) : tryOnBusy ? (
+                          <TryOnLoading />
                         ) : (
                           !demoLook && (
                             <div className="flat">
@@ -887,7 +1118,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                             Edit look
                           </button>
                         </div>
-                        {!preview && !demoLook && (
+                        {!preview && (!demoLook || imageProvider) && (
                           <button
                             disabled={!!busy}
                             onClick={() =>
@@ -901,6 +1132,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                         )}
                       </div>
                     </div>
+                    {reviewNote}
                     <div className="suggestions">
                       <button onClick={remix}>
                         <Shuffle />
@@ -930,7 +1162,10 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                 {!current ? (
                   <div className="blank">
                     <Star />
-                    <h1>What’s on your mind?</h1>
+                    <div className="stylist-intro">
+                      <h1>Ask Cher</h1>
+                      <p>Your personal digital stylist</p>
+                    </div>
                     <button onClick={() => send("What did I wear yesterday?")}>
                       What did I wear yesterday?
                     </button>
@@ -1062,7 +1297,9 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                     </button>
                   </section>
                   <div className="result">
-                    {demoLook || preview ? (
+                    {tryOnBusy ? (
+                      <TryOnLoading />
+                    ) : demoLook || preview ? (
                       <div className={"portrait " + (demoLook ? "model" : "")}>
                         {preview && <img src={preview} alt="Preview" />}
                       </div>
@@ -1073,16 +1310,19 @@ function Closet({ s, start }: { s: Session; start: Data }) {
                         ))}
                       </div>
                     )}
+                    {reviewNote}
                     <div className="row">
                       <button
                         disabled={!look.length || !!busy}
                         className="primary"
                         onClick={() =>
-                          run("Creating preview…", () => previewFor(selected))
+                          run("Creating preview…", () =>
+                            previewFor(selected, !!warning),
+                          )
                         }
                       >
                         <Star />
-                        Dress me
+                        {warning ? "Try again" : "Dress me"}
                       </button>
                       <button
                         onClick={() => {
@@ -1312,7 +1552,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
           </div>
         )}
       </main>
-      {(busy || msg) && (
+      {(msg || (busy && !tryOnBusy)) && (
         <button role="status" className="toast" onClick={() => setMsg("")}>
           {msg || busy}
         </button>
@@ -1326,7 +1566,7 @@ function Closet({ s, start }: { s: Session; start: Data }) {
           }}
         >
           <div
-            className="dialog"
+            className={isSettings(modal) ? "dialog settings-dialog" : "dialog"}
             role="dialog"
             aria-modal="true"
             aria-label={modal}
@@ -1334,626 +1574,849 @@ function Closet({ s, start }: { s: Session; start: Data }) {
               if (e.key === "Escape" && modal !== "Add pieces") setModal("");
             }}
           >
-            <div className="split">
-              <h2>{modal}</h2>
-              <button
-                autoFocus
-                className="icon"
-                aria-label="Close"
-                onClick={() => {
-                  if (
-                    modal !== "Add pieces" ||
-                    confirm("Discard unsaved photos?")
-                  )
-                    setModal("");
-                }}
-              >
-                <X />
-              </button>
-            </div>
-            {modal === "Add pieces" && (
-              <Sprint
-                tag={
-                  consent && !demo
-                    ? async (p) => ai("tag", {}, [await small(p)])
-                    : undefined
-                }
-                done={(items) =>
-                  run("Saving locally…", async () => {
-                    const updated = {
-                      ...latest.current,
-                      items: [...latest.current.items, ...items],
-                      changes: latest.current.changes + items.length,
-                    };
-                    await write(user, updated);
-                    latest.current = updated;
-                    setData(updated);
-                    setCat("All");
-                    setFilter("");
-                    go("Closet");
-                    setMsg("Saved locally. Export a backup in Settings.");
-                  })
-                }
-              />
-            )}
-            {modal === "Piece" && item && (
-              <>
-                <div className="large">
-                  <Pic src={item.pics[idx]} label={item.name} />
-                </div>
-                <div className="row">
-                  {item.pics.length > 1 &&
-                    item.pics.map((_, n) => (
-                      <button key={n} onClick={() => setIdx(n)}>
-                        View {n + 1}
-                      </button>
-                    ))}
-                </div>
-                <p>{count(d, item.id)} wears</p>
-                <input
-                  aria-label="Name"
-                  value={item.name}
-                  onChange={(e) => setItem({ ...item, name: e.target.value })}
-                />
-                <input
-                  aria-label="Details"
-                  value={item.detail}
-                  onChange={(e) => setItem({ ...item, detail: e.target.value })}
-                />
-                <select
-                  value={item.cat}
-                  onChange={(e) =>
-                    setItem({ ...item, cat: e.target.value as Item["cat"] })
-                  }
-                >
-                  {cats.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                </select>
-                <button
-                  onClick={() => {
-                    save({
-                      items: d.items.map((a) => (a.id === item.id ? item : a)),
-                    });
-                    setModal("");
-                  }}
-                >
-                  Save details
-                </button>
-                <button onClick={() => studio(combos(d.items, item)[0])}>
-                  Style this piece
-                </button>
-                <button
-                  onClick={() => {
-                    if (confirm("Remove this piece and its images?")) {
-                      const keep = (a: string[]) =>
-                        a.filter((id) => id !== item.id);
-                      save({
-                        items: d.items.filter((a) => a.id !== item.id),
-                        worn: d.worn
-                          .map((w) => ({ ...w, ids: keep(w.ids) }))
-                          .filter((w) => w.ids.length),
-                        favorites: d.favorites.filter(
-                          (a) => !a.includes(item.id),
-                        ),
-                        plans: {},
-                        previews: {},
-                        notes: d.notes.filter(
-                          (n) => n.source !== "Pattern:" + item.id,
-                        ),
-                      });
-                      setSelected(keep(selected));
-                      setModal("");
-                    }
-                  }}
-                >
-                  Delete piece
-                </button>
-              </>
-            )}
-            {modal === "Swap a piece" &&
-              look.map((i) => (
-                <div key={i.id}>
-                  <p>{i.name}</p>
-                  <div className="row">
-                    {d.items
-                      .filter(
-                        (a) => a.cat === i.cat && !selected.includes(a.id),
-                      )
-                      .map((a) => (
-                        <button
-                          key={a.id}
-                          onClick={() => {
-                            setSelected(
-                              selected.map((x) => (x === i.id ? a.id : x)),
-                            );
-                            setModal("");
-                          }}
-                        >
-                          {a.name}
-                        </button>
-                      ))}
-                    <button
-                      onClick={() => {
-                        toggle(i.id);
-                        setModal("");
-                      }}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            {["Select pieces", "Record outfit"].includes(modal) && (
-              <>
-                {modal === "Record outfit" && (
-                  <>
-                    <input
-                      type="date"
-                      value={day}
-                      max={today}
-                      onChange={(e) => {
-                        if (e.target.value) setDay(e.target.value);
-                      }}
-                    />
-                    <p>
-                      Choose pieces or identify a photo. Confirm the matches
-                      before saving.
-                    </p>
-                    <CameraInput
-                      take={(files) =>
-                        run("Matching…", async () => {
-                          if (!files[0]) return;
-                          const pic = (await canvas(files[0], 1024)).toDataURL(
-                              "image/jpeg",
-                              0.9,
-                            ),
-                            ids: string[] = [];
-                          for (let i = 0; i < d.items.length; i += 10) {
-                            const a = d.items.slice(i, i + 10);
-                            const r = await ai(
-                              "identify",
-                              a.map((i) => i.id),
-                              [
-                                pic,
-                                ...(await Promise.all(
-                                  a.map((i) => small(i.pics[0])),
-                                )),
-                              ],
-                            );
-                            ids.push(...lookup(a, r.ids).map((i) => i.id));
-                          }
-                          setSelected([...new Set(ids)]);
-                          setMsg("Review the suggested pieces.");
-                        })
-                      }
-                    />
-                  </>
-                )}
-                <div className="grid">
-                  {d.items.map((i) => (
-                    <button
-                      key={i.id}
-                      aria-pressed={selected.includes(i.id)}
-                      className={selected.includes(i.id) ? "active" : ""}
-                      onClick={() => toggle(i.id)}
-                    >
-                      <div>
-                        <Pic src={i.pics[0]} label={i.name} />
-                      </div>
-                      {i.name}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className="primary"
-                  disabled={!selected.length}
-                  onClick={() =>
-                    modal === "Record outfit"
-                      ? record(selected, day, edit)
-                      : setModal("")
-                  }
-                >
-                  {modal === "Record outfit" ? "Confirm worn" : "Use selection"}
-                </button>
-              </>
-            )}
-            {modal === "Settings" && (
-              <>
-                <p>
-                  {demo
-                    ? "Local demo · Sample photos, weather and history. AI and connected services are offline."
-                    : "Welcome to Cher. Your closet stays in this browser. Export a backup before changing devices."}
-                </p>
-                <label>
-                  First name
-                  <input
-                    value={d.name}
-                    onChange={(e) => save({ name: e.target.value })}
-                  />
-                </label>
-                <div className="row">
-                  <button onClick={() => setModal("Memory")}>Memory</button>
-                  <button onClick={() => setModal("Photo guide")}>
-                    Body photos
-                  </button>
-                  <button onClick={() => setModal("Connectors")}>
-                    Connectors
-                  </button>
-                  <button onClick={() => save({ dark: !d.dark })}>
-                    {d.dark ? "Light" : "Dark"} mode
-                  </button>
-                </div>
-                {demo && (
-                  <div className="row">
-                    <button
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "Replace the local demo, including any edits, with a blank closet?",
-                          )
-                        ) {
-                          const blank = initial();
-                          blank.name = "My closet";
-                          setEmptyDemo(true);
-                          save(blank);
-                          setSelected([]);
-                          go("Closet");
-                        }
-                      }}
-                    >
-                      Start empty
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "Replace current local data with the sample closet?",
-                          )
-                        ) {
-                          setEmptyDemo(false);
-                          save(initial(true));
-                          go("Today");
-                        }
-                      }}
-                    >
-                      Reset demo
-                    </button>
-                  </div>
-                )}
-                <h3>Personal stylist</h3>
-                <select
-                  value={d.provider}
-                  onChange={(e) => {
-                    if (
-                      consent &&
-                      !confirm("Use this provider for future AI requests?")
-                    )
-                      return;
-                    save({ provider: e.target.value as Data["provider"] });
-                  }}
-                >
-                  <option>OpenAI</option>
-                  <option>Gemini</option>
-                </select>
-                <p>
-                  Your selected provider receives relevant messages,
-                  preferences, event hints and photos through Cher’s server to
-                  suggest outfits, identify pieces and generate or verify
-                  try-ons. Provider retention rules apply. You can stop future
-                  requests here.
-                </p>
-                <button
-                  disabled={demo}
-                  onClick={() =>
-                    run("Saving…", async () => {
-                      await api("consent", { consent: !consent });
-                      consented.current = !consent;
-                      setConsent(!consent);
-                      if (!consent) setModal("Photo guide");
-                    })
-                  }
-                >
-                  {consent ? "Revoke consent" : "Allow AI processing"}
-                </button>
-                {consent && (
+            <SettingsFrame page={modal} onPage={setModal}>
+              {!isSettings(modal) && (
+                <div className="split">
+                  <h2>{modal}</h2>
                   <button
-                    onClick={() => {
-                      setModal("");
-                      run("Refreshing…", () => recommend(today, true));
-                    }}
-                  >
-                    Refresh daily look
-                  </button>
-                )}
-                <h3>Encrypted backups</h3>
-                <p>
-                  {d.changes
-                    ? d.changes + " wardrobe changes since backup. "
-                    : ""}
-                  Store your passphrase safely. Cher cannot recover it. A
-                  restore replaces this local closet.
-                </p>
-                <input
-                  type="password"
-                  placeholder="Passphrase · 12+ characters"
-                  value={pass}
-                  onChange={(e) => setPass(e.target.value)}
-                />
-                <div className="row">
-                  <button
-                    onClick={() =>
-                      run("Encrypting…", async () => {
-                        const a = document.createElement("a");
-                        a.href = URL.createObjectURL(await backup(d, pass));
-                        a.download = "Cher-" + today + ".cher";
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-                        save({ backup: Date.now(), changes: 0 });
-                        setPass("");
-                      })
+                    autoFocus
+                    className="icon"
+                    aria-label="Close"
+                    disabled={
+                      modal === "Add pieces" && (!!busy || savingSprint)
                     }
+                    onClick={() => setModal("")}
                   >
-                    <Download />
-                    Export
+                    <X />
                   </button>
-                  <label className="btn">
-                    <Upload />
-                    Restore
-                    <input
-                      type="file"
-                      accept=".cher"
-                      className="sr"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (f)
-                          run("Checking archive…", async () => {
-                            let restored;
-                            try {
-                              restored = await restore(
-                                await f.arrayBuffer(),
-                                pass,
-                              );
-                            } catch {
-                              throw Error(
-                                "Wrong passphrase or damaged archive. Nothing changed.",
-                              );
-                            }
-                            if (
-                              confirm(
-                                "Replace this wardrobe with " +
-                                  restored.items.length +
-                                  " pieces?",
-                              )
-                            ) {
-                              await write(user, restored);
-                              location.reload();
-                            }
-                          });
-                      }}
-                    />
-                  </label>
                 </div>
-                <button
-                  onClick={() =>
-                    run("Checking storage…", async () => {
-                      const p = await navigator.storage.persist();
-                      const a = await navigator.storage.estimate();
+              )}
+              {modal === "Add pieces" && (
+                <Sprint
+                  lockClose={setSavingSprint}
+                  user={user}
+                  closet={d.items}
+                  busy={!!busy}
+                  close={() => setModal("")}
+                  available={!!s.gemini && (demo || consent)}
+                  enable={async (consent) => {
+                    const result = await api("sprint-consent", { consent });
+                    setSession((old) => ({ ...old, ...result }));
+                  }}
+                  tag={
+                    s.tagEnabled && s.gemini && (demo || consent)
+                      ? async (pic) =>
+                          api("ai", {
+                            provider: "Gemini",
+                            task: "tag",
+                            context: "{}",
+                            images: [await small(pic)],
+                          })
+                      : undefined
+                  }
+                  done={(items) =>
+                    run("Saving locally…", async () => {
+                      const updated = {
+                        ...latest.current,
+                        items: [...latest.current.items, ...items],
+                        changes: latest.current.changes + items.length,
+                      };
+                      await write(user, updated, true);
+                      latest.current = updated;
+                      setData(updated);
+                      setCat("All");
+                      setFilter("");
+                      go("Closet");
                       setMsg(
-                        (p ? "Persistent" : "Browser-managed") +
-                          " storage · " +
-                          Math.round(
-                            ((a.quota || 0) - (a.usage || 0)) / 1048576,
-                          ) +
-                          " MB available",
+                        "Saved locally. Export a backup in Settings → General.",
                       );
                     })
                   }
-                >
-                  Check device storage
-                </button>
-                {!demo && (
+                />
+              )}
+              {modal === "Piece" && item && (
+                <>
+                  <div className="large">
+                    <Pic src={item.pics[idx]} label={item.name} />
+                  </div>
+                  <div className="row">
+                    {item.pics.length > 1 &&
+                      item.pics.map((_, n) => (
+                        <button key={n} onClick={() => setIdx(n)}>
+                          View {n + 1}
+                        </button>
+                      ))}
+                  </div>
+                  <p>{count(d, item.id)} wears</p>
+                  <input
+                    aria-label="Name"
+                    value={item.name}
+                    onChange={(e) => setItem({ ...item, name: e.target.value })}
+                  />
+                  <input
+                    aria-label="Details"
+                    value={item.detail}
+                    onChange={(e) =>
+                      setItem({ ...item, detail: e.target.value })
+                    }
+                  />
+                  <select
+                    value={item.cat}
+                    onChange={(e) =>
+                      setItem({ ...item, cat: e.target.value as Item["cat"] })
+                    }
+                  >
+                    {cats.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
                   <button
-                    onClick={async () => {
-                      await api("logout", {});
-                      localStorage.removeItem("last");
-                      location.replace("/");
+                    onClick={() => {
+                      save({
+                        items: d.items.map((a) =>
+                          a.id === item.id ? item : a,
+                        ),
+                      });
+                      setModal("");
                     }}
                   >
-                    <LogOut />
-                    Sign out
+                    Save details
                   </button>
-                )}
-              </>
-            )}
-            {modal === "Memory" && (
-              <>
-                <p>
-                  Your instructions take priority over patterns learned from
-                  confirmed outfits.
-                </p>
-                {d.notes.map((n) => (
-                  <div key={n.id}>
-                    <small>
-                      {n.source.startsWith("Pattern:")
-                        ? "Inferred from wears"
-                        : n.source}
-                    </small>
+                  <button onClick={() => studio(combos(d.items, item)[0])}>
+                    Style this piece
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm("Remove this piece and its images?")) {
+                        const keep = (a: string[]) =>
+                          a.filter((id) => id !== item.id);
+                        save({
+                          items: d.items.filter((a) => a.id !== item.id),
+                          worn: d.worn
+                            .map((w) => ({ ...w, ids: keep(w.ids) }))
+                            .filter((w) => w.ids.length),
+                          favorites: d.favorites.filter(
+                            (a) => !a.includes(item.id),
+                          ),
+                          plans: {},
+                          previews: {},
+                          notes: d.notes.filter(
+                            (n) => n.source !== "Pattern:" + item.id,
+                          ),
+                        });
+                        setSelected(keep(selected));
+                        setModal("");
+                      }
+                    }}
+                  >
+                    Delete piece
+                  </button>
+                </>
+              )}
+              {modal === "Swap a piece" &&
+                look.map((i) => (
+                  <div key={i.id}>
+                    <p>{i.name}</p>
                     <div className="row">
-                      <input
-                        value={n.text}
-                        onChange={(e) =>
-                          save({
-                            notes: d.notes.map((a) =>
-                              a.id === n.id
-                                ? { ...a, text: e.target.value, source: "You" }
-                                : a,
-                            ),
-                            ignored: [...d.ignored, n.source],
-                          })
-                        }
-                      />
+                      {d.items
+                        .filter(
+                          (a) => a.cat === i.cat && !selected.includes(a.id),
+                        )
+                        .map((a) => (
+                          <button
+                            key={a.id}
+                            onClick={() => {
+                              setSelected(
+                                selected.map((x) => (x === i.id ? a.id : x)),
+                              );
+                              setModal("");
+                            }}
+                          >
+                            {a.name}
+                          </button>
+                        ))}
                       <button
-                        aria-label="Forget"
-                        onClick={() =>
-                          save({
-                            ignored: [...d.ignored, n.source],
-                            notes: d.notes.filter((a) => a.id !== n.id),
-                          })
-                        }
+                        onClick={() => {
+                          toggle(i.id);
+                          setModal("");
+                        }}
                       >
-                        <Trash2 />
+                        Remove
                       </button>
                     </div>
                   </div>
                 ))}
-                <input
-                  placeholder="I prefer warm colors…"
-                  value={refInput}
-                  onChange={(e) => setRefInput(e.target.value)}
-                />
-                <button
-                  onClick={() => {
-                    note(refInput);
-                    setRefInput("");
-                  }}
-                >
-                  Add note
-                </button>
-              </>
-            )}
-            {modal === "Photo guide" && (
-              <>
-                <p>
-                  Express setup needs only the front. Use even light, fitted
-                  clothes and a plain wall. Keep your head and shoes visible in
-                  full-body shots.
-                </p>
-                <div className="row">
-                  {["Front", "45°", "Side", "Back", "Face"].map((a, i) => (
+              {["Select pieces", "Record outfit"].includes(modal) && (
+                <>
+                  {modal === "Record outfit" && (
+                    <>
+                      <input
+                        type="date"
+                        value={day}
+                        max={today}
+                        onChange={(e) => {
+                          if (e.target.value) setDay(e.target.value);
+                        }}
+                      />
+                      <p>
+                        Choose pieces or identify a photo. Confirm the matches
+                        before saving.
+                      </p>
+                      <CameraInput
+                        take={(files) =>
+                          run("Matching…", async () => {
+                            if (!files[0]) return;
+                            const pic = (
+                                await canvas(files[0], 1024)
+                              ).toDataURL("image/jpeg", 0.9),
+                              ids: string[] = [];
+                            for (let i = 0; i < d.items.length; i += 10) {
+                              const a = d.items.slice(i, i + 10);
+                              const r = await ai(
+                                "identify",
+                                a.map((i) => i.id),
+                                [
+                                  pic,
+                                  ...(await Promise.all(
+                                    a.map((i) => small(i.pics[0])),
+                                  )),
+                                ],
+                              );
+                              ids.push(...lookup(a, r.ids).map((i) => i.id));
+                            }
+                            setSelected([...new Set(ids)]);
+                            setMsg("Review the suggested pieces.");
+                          })
+                        }
+                      />
+                    </>
+                  )}
+                  <div className="grid">
+                    {d.items.map((i) => (
+                      <button
+                        key={i.id}
+                        aria-pressed={selected.includes(i.id)}
+                        className={selected.includes(i.id) ? "active" : ""}
+                        onClick={() => toggle(i.id)}
+                      >
+                        <div>
+                          <Pic src={i.pics[0]} label={i.name} />
+                        </div>
+                        {i.name}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="primary"
+                    disabled={!selected.length}
+                    onClick={() =>
+                      modal === "Record outfit"
+                        ? record(selected, day, edit)
+                        : setModal("")
+                    }
+                  >
+                    {modal === "Record outfit"
+                      ? "Confirm worn"
+                      : "Use selection"}
+                  </button>
+                </>
+              )}
+              {modal === "Models" && (
+                <>
+                  <h3>Chat</h3>
+                  {demo ? (
+                    <>
+                      <p>
+                        {s.gemini
+                          ? "Gemini chat sends your messages, recent conversation, relevant wardrobe details and preferences to Google. Chat does not send photos. API charges may apply."
+                          : "Add a Gemini key below to enable chat."}
+                      </p>
+                      {s.gemini && (
+                        <button
+                          onClick={() =>
+                            run("Saving…", async () => {
+                              const result = await api("consent", {
+                                consent: !demoChat,
+                              });
+                              setDemoChat(result.chatEnabled);
+                            })
+                          }
+                        >
+                          {demoChat
+                            ? "Disable Gemini chat"
+                            : "Enable Gemini chat"}
+                        </button>
+                      )}
+                      <h3>Virtual try-on</h3>
+                      <select
+                        aria-label="Try-on provider"
+                        value={imageChoice}
+                        disabled={!!busy}
+                        onChange={(event) =>
+                          setImageChoice(event.target.value as Data["provider"])
+                        }
+                      >
+                        <option value="Gemini">Gemini · Nano Banana 3</option>
+                        <option value="OpenAI">OpenAI · Sunburst</option>
+                      </select>
+                      <p>
+                        {approvedImages
+                          ? "Active provider — " + approvedImages + ". "
+                          : ""}
+                        When you request a try-on, Clad sends body photos and
+                        selected pieces to the active provider to generate and
+                        check the image. API charges may apply.
+                      </p>
+                      {!(imageChoice === "Gemini" ? s.gemini : s.openai) ? (
+                        <p>
+                          Add your {imageChoice} key below to enable try-ons.
+                        </p>
+                      ) : (
+                        approvedImages !== imageChoice && (
+                          <button
+                            disabled={!!busy}
+                            onClick={() =>
+                              run("Saving…", async () => {
+                                const result = await api("try-on-consent", {
+                                  consent: true,
+                                  provider: imageChoice,
+                                });
+                                setApprovedImages(result.tryOnProvider);
+                                if (!d.refs[0]) {
+                                  setAngle(0);
+                                  setModal("Profile");
+                                }
+                              })
+                            }
+                          >
+                            Enable {imageChoice} try-on
+                          </button>
+                        )
+                      )}
+                      {approvedImages && (
+                        <button
+                          disabled={!!busy}
+                          onClick={() =>
+                            run("Saving…", async () => {
+                              await api("try-on-consent", { consent: false });
+                              setApprovedImages(null);
+                            })
+                          }
+                        >
+                          Disable {approvedImages} try-on
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <select
+                        aria-label="Chat provider"
+                        value={d.provider}
+                        onChange={(e) => {
+                          if (
+                            consent &&
+                            !confirm(
+                              "Use this provider for future AI requests?",
+                            )
+                          )
+                            return;
+                          save({
+                            provider: e.target.value as Data["provider"],
+                            tryOnModel: d.tryOnModel ?? d.provider,
+                          });
+                        }}
+                      >
+                        <option>OpenAI</option>
+                        <option>Gemini</option>
+                      </select>
+                      <h3>Virtual try-on</h3>
+                      <select
+                        aria-label="Try-on provider"
+                        disabled={!!busy}
+                        value={d.tryOnModel ?? d.provider}
+                        onChange={(event) => {
+                          const provider = event.target
+                            .value as Data["provider"];
+                          if (
+                            !consent ||
+                            confirm(
+                              "Send future try-on photos to " + provider + "?",
+                            )
+                          )
+                            save({ tryOnModel: provider });
+                        }}
+                      >
+                        <option value="Gemini" disabled={!s.gemini}>
+                          Gemini · Nano Banana 3
+                        </option>
+                        <option value="OpenAI" disabled={!s.openai}>
+                          OpenAI · Sunburst
+                        </option>
+                      </select>
+                      <h3>AI processing</h3>
+                      <p>
+                        Your selected providers receive relevant messages,
+                        preferences, event hints and photos through Clad’s
+                        server to suggest outfits, identify pieces and generate
+                        or verify try-ons. Provider retention rules apply. You
+                        can stop future requests here.
+                      </p>
+                      <button
+                        disabled={demo}
+                        onClick={() =>
+                          run("Saving…", async () => {
+                            await api("consent", { consent: !consent });
+                            consented.current = !consent;
+                            setConsent(!consent);
+                            if (!consent) setModal("Profile");
+                          })
+                        }
+                      >
+                        {consent ? "Revoke consent" : "Allow AI processing"}
+                      </button>
+                      {consent && (
+                        <button
+                          onClick={() => {
+                            setModal("");
+                            run("Refreshing…", () => recommend(today, true));
+                          }}
+                        >
+                          Refresh daily look
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <ProviderKeys
+                    status={s}
+                    updated={(next) => {
+                      setSession({ ...s, ...next });
+                      if (!next.gemini) setDemoChat(false);
+                      if (
+                        (approvedImages === "Gemini" && !next.gemini) ||
+                        (approvedImages === "OpenAI" && !next.openai)
+                      )
+                        setApprovedImages(null);
+                    }}
+                  />
+                </>
+              )}
+              {modal === "General" && (
+                <>
+                  <h3>Appearance</h3>
+                  <button onClick={() => save({ dark: !d.dark })}>
+                    {d.dark ? "Light" : "Dark"} mode
+                  </button>
+                  <h3>Chat history</h3>
+                  <button
+                    disabled={!!busy || !d.chats.length}
+                    onClick={() => removeChats()}
+                  >
+                    <Trash2 /> Clear all chats
+                  </button>
+                  <h3>Encrypted backups</h3>
+                  <p>
+                    {d.changes
+                      ? d.changes + " wardrobe changes since backup. "
+                      : ""}
+                    Store your passphrase safely. Clad cannot recover it. A
+                    restore replaces this local closet.
+                  </p>
+                  <input
+                    type="password"
+                    placeholder="Passphrase · 12+ characters"
+                    value={pass}
+                    onChange={(e) => setPass(e.target.value)}
+                  />
+                  <div className="row">
                     <button
-                      key={a}
-                      className={angle === i ? "active" : ""}
-                      onClick={() => setAngle(i)}
+                      onClick={() =>
+                        run("Encrypting…", async () => {
+                          const a = document.createElement("a");
+                          a.href = URL.createObjectURL(await backup(d, pass));
+                          a.download = "Clad-" + today + ".clad";
+                          a.click();
+                          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+                          save({ backup: Date.now(), changes: 0 });
+                          setPass("");
+                        })
+                      }
                     >
-                      {a}
-                      {d.refs[i] ? " ✓" : ""}
+                      <Download />
+                      Export
+                    </button>
+                    <label className="btn">
+                      <Upload />
+                      Restore
+                      <input
+                        type="file"
+                        accept=".clad,.cher"
+                        className="sr"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f)
+                            run("Checking archive…", async () => {
+                              let restored;
+                              try {
+                                restored = await restore(
+                                  await f.arrayBuffer(),
+                                  pass,
+                                );
+                              } catch {
+                                throw Error(
+                                  "Wrong passphrase or damaged archive. Nothing changed.",
+                                );
+                              }
+                              if (
+                                confirm(
+                                  "Replace this wardrobe with " +
+                                    restored.items.length +
+                                    " pieces and discard any unfinished Sprint?",
+                                )
+                              ) {
+                                await write(user, restored, true);
+                                location.reload();
+                              }
+                            });
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    onClick={() =>
+                      run("Checking storage…", async () => {
+                        const p = await navigator.storage.persist();
+                        const a = await navigator.storage.estimate();
+                        setMsg(
+                          (p ? "Persistent" : "Browser-managed") +
+                            " storage · " +
+                            Math.round(
+                              ((a.quota || 0) - (a.usage || 0)) / 1048576,
+                            ) +
+                            " MB available",
+                        );
+                      })
+                    }
+                  >
+                    Check device storage
+                  </button>
+                  {demo && (
+                    <>
+                      <h3>Demo closet</h3>
+                      <p>
+                        Both options replace this browser’s closet, history and
+                        unfinished Sprint. Export a backup first.
+                      </p>
+                      <div className="row">
+                        <button
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Replace the local demo, including any edits, with a blank closet?",
+                              )
+                            ) {
+                              const blank = initial();
+                              blank.name = "My closet";
+                              setEmptyDemo(true);
+                              save(blank, true);
+                              setSelected([]);
+                              go("Closet");
+                            }
+                          }}
+                        >
+                          Start empty
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Replace current local data with the sample closet?",
+                              )
+                            ) {
+                              setEmptyDemo(false);
+                              save(initial(true), true);
+                              go("Today");
+                            }
+                          }}
+                        >
+                          Reset demo
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {!demo && (
+                    <button
+                      onClick={async () => {
+                        await api("logout", {});
+                        localStorage.removeItem("last");
+                        location.replace("/");
+                      }}
+                    >
+                      <LogOut />
+                      Sign out
+                    </button>
+                  )}
+                </>
+              )}
+              {modal === "Memory" && (
+                <>
+                  <p>
+                    Your instructions take priority over patterns learned from
+                    confirmed outfits.
+                  </p>
+                  {d.notes.map((n) => (
+                    <div key={n.id}>
+                      <small>
+                        {n.source.startsWith("Pattern:")
+                          ? "Inferred from wears"
+                          : n.source}
+                      </small>
+                      <div className="row">
+                        <input
+                          value={n.text}
+                          onChange={(e) =>
+                            save({
+                              notes: d.notes.map((a) =>
+                                a.id === n.id
+                                  ? {
+                                      ...a,
+                                      text: e.target.value,
+                                      source: "You",
+                                    }
+                                  : a,
+                              ),
+                              ignored: [...d.ignored, n.source],
+                            })
+                          }
+                        />
+                        <button
+                          aria-label="Forget"
+                          onClick={() =>
+                            save({
+                              ignored: [...d.ignored, n.source],
+                              notes: d.notes.filter((a) => a.id !== n.id),
+                            })
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <input
+                    placeholder="I prefer warm colors…"
+                    value={refInput}
+                    onChange={(e) => setRefInput(e.target.value)}
+                  />
+                  <button
+                    onClick={() => {
+                      note(refInput);
+                      setRefInput("");
+                    }}
+                  >
+                    Add note
+                  </button>
+                </>
+              )}
+              {(modal === "Profile" || modal === "Settings") && (
+                <>
+                  <h3>Personal details</h3>
+                  <label>
+                    First name
+                    <input
+                      autoComplete="given-name"
+                      value={d.name}
+                      onChange={(e) => save({ name: e.target.value })}
+                    />
+                  </label>
+                  <div className="profile-fields">
+                    <label>
+                      Gender
+                      <input
+                        maxLength={80}
+                        placeholder="Optional"
+                        value={d.gender ?? ""}
+                        onChange={(e) => save({ gender: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Age
+                      <input
+                        inputMode="numeric"
+                        maxLength={3}
+                        placeholder="—"
+                        value={d.age ?? ""}
+                        onChange={(e) => {
+                          if (/^\d{0,3}$/.test(e.target.value))
+                            save({ age: e.target.value });
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <small>
+                    Age and gender are optional and stay in your local profile
+                    and encrypted backups.
+                  </small>
+                  <h3>Body photos</h3>
+                  <p>
+                    Express setup needs only the front. Use even light, fitted
+                    clothes and a plain wall. Keep your head and shoes visible
+                    in full-body shots.
+                  </p>
+                  <div className="row">
+                    {["Front", "45°", "Side", "Back", "Face"].map((a, i) => (
+                      <button
+                        key={a}
+                        className={angle === i ? "active" : ""}
+                        onClick={() => setAngle(i)}
+                      >
+                        {a}
+                        {d.refs[i] ? " ✓" : ""}
+                      </button>
+                    ))}
+                  </div>
+                  {d.refs[angle] && (
+                    <img
+                      className="bodyref"
+                      alt="Reference"
+                      src={d.refs[angle]}
+                    />
+                  )}
+                  <CameraInput
+                    body
+                    take={(files) =>
+                      run("Saving photo…", async () => {
+                        if (!files.length) return;
+                        const refs = Array.from(
+                          { length: 5 },
+                          (_, i) => d.refs[i] || "",
+                        );
+                        refs[angle] = (await canvas(files[0])).toDataURL(
+                          "image/jpeg",
+                          0.95,
+                        );
+                        save({ refs, previews: {}, changes: d.changes + 1 });
+                        setMsg("Reference updated. Remember to back up.");
+                      })
+                    }
+                  />
+                  {d.refs[angle] && (
+                    <button
+                      onClick={() =>
+                        save({
+                          refs: d.refs.map((a, i) => (i === angle ? "" : a)),
+                          previews: {},
+                        })
+                      }
+                    >
+                      Remove photo
+                    </button>
+                  )}
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setModal("");
+                      if (!d.items.length) add();
+                      else if (!demo && consent && d.refs[0] && selected.length)
+                        run("Creating preview…", () => previewFor(selected));
+                    }}
+                  >
+                    Done
+                  </button>
+                </>
+              )}
+              {modal === "Connectors" && (
+                <>
+                  <h3>Local forecast</h3>
+                  <input
+                    value={d.city}
+                    placeholder="Enter your city"
+                    onChange={(e) => save({ city: e.target.value, geo: false })}
+                  />
+                  <button
+                    onClick={async () => {
+                      if (d.geo) {
+                        save({ geo: false });
+                        return;
+                      }
+                      save({ geo: true });
+                      const place = await deviceCity();
+                      if (place) save({ weatherCity: place });
+                    }}
+                  >
+                    {d.geo ? "Stop using location" : "Use device location"}
+                  </button>
+                  <p>
+                    City or approximate coordinates go to{" "}
+                    <a
+                      href="https://open-meteo.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open-Meteo
+                    </a>{" "}
+                    for forecasts. Device coordinates are rounded before city lookup.
+                    City lookup by{" "}
+                    <a href="https://www.bigdatacloud.com/" target="_blank" rel="noreferrer">BigDataCloud</a>.
+                    {demo ? " Demo weather is simulated." : ""}
+                  </p>
+                  <h3>Google</h3>
+                  {demo && (
+                    <p>
+                      Calendar and email connections are unavailable in the
+                      local demo.
+                    </p>
+                  )}
+                  <p
+                    className={calendarConnected ? "connector-connected" : ""}
+                    role="status"
+                  >
+                    {access}
+                  </p>
+                  <p>
+                    Read events on your primary calendar. Gmail requires mailbox
+                    read permission. Cher only searches when an upcoming event
+                    needs dress details. Google connections expire and may need
+                    reconnecting.
+                  </p>
+                  {["calendar", "gmail"].map((k) => (
+                    <button
+                      key={k}
+                      disabled={demo || (k === "gmail" && !s.gmail)}
+                      onClick={() =>
+                        run("Connecting…", async () =>
+                          location.assign(
+                            (await api("login", { kind: k })).url,
+                          ),
+                        )
+                      }
+                    >
+                      {k === "calendar" && calendarConnected
+                        ? "Reconnect "
+                        : "Connect "}
+                      {k === "calendar"
+                        ? "Google Calendar"
+                        : s.gmail
+                          ? "Gmail"
+                          : "Gmail · unavailable"}
                     </button>
                   ))}
-                </div>
-                {d.refs[angle] && (
-                  <img
-                    className="bodyref"
-                    alt="Reference"
-                    src={d.refs[angle]}
-                  />
-                )}
-                <CameraInput
-                  body
-                  take={(files) =>
-                    run("Saving photo…", async () => {
-                      if (!files.length) return;
-                      const refs = Array.from(
-                        { length: 5 },
-                        (_, i) => d.refs[i] || "",
-                      );
-                      refs[angle] = (await canvas(files[0])).toDataURL(
-                        "image/jpeg",
-                        0.95,
-                      );
-                      save({ refs, previews: {}, changes: d.changes + 1 });
-                      setMsg("Reference updated. Remember to back up.");
-                    })
-                  }
-                />
-                {d.refs[angle] && (
-                  <button
-                    onClick={() =>
-                      save({
-                        refs: d.refs.map((a, i) => (i === angle ? "" : a)),
-                        previews: {},
-                      })
-                    }
-                  >
-                    Remove photo
-                  </button>
-                )}
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setModal("");
-                    if (!d.items.length) add();
-                    else if (consent && d.refs[0] && selected.length)
-                      run("Creating preview…", () => previewFor(selected));
-                  }}
-                >
-                  Done
-                </button>
-              </>
-            )}
-            {modal === "Connectors" && (
-              <>
-                <h3>Local forecast</h3>
-                <input
-                  value={d.city}
-                  placeholder="Enter your city"
-                  onChange={(e) => save({ city: e.target.value, geo: false })}
-                />
-                <button onClick={() => save({ geo: !d.geo })}>
-                  {d.geo ? "Stop using location" : "Use device location"}
-                </button>
-                <p>
-                  City or approximate coordinates go to{" "}
-                  <a
-                    href="https://open-meteo.com/"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open-Meteo
-                  </a>{" "}
-                  for forecasts. {demo ? "Demo weather is simulated." : ""}
-                </p>
-                <h3>Google</h3>
-                <p>{access}</p>
-                <p>
-                  Read events on your primary calendar. Gmail requires mailbox
-                  read permission. Cher only searches when an upcoming event
-                  needs dress details. Google connections expire and may need
-                  reconnecting.
-                </p>
-                {["calendar", "gmail"].map((k) => (
-                  <button
-                    key={k}
-                    disabled={demo || (k === "gmail" && !s.gmail)}
-                    onClick={() =>
-                      run("Connecting…", async () =>
-                        location.assign((await api("login", { kind: k })).url),
-                      )
-                    }
-                  >
-                    Connect{" "}
-                    {k === "calendar"
-                      ? "Google Calendar"
-                      : s.gmail
-                        ? "Gmail"
-                        : "Gmail · unavailable"}
-                  </button>
-                ))}
-                {!demo && (
-                  <button
-                    onClick={() =>
-                      run("Disconnecting…", async () => {
-                        await api("disconnect", {});
-                        setAccess("Disconnected");
-                      })
-                    }
-                  >
-                    Disconnect Google services
-                  </button>
-                )}
-              </>
-            )}
+                  {!demo && (
+                    <button
+                      onClick={() =>
+                        run("Disconnecting…", async () => {
+                          await api("disconnect", {});
+                          setCalendarConnected(false);
+                          setAccess("Disconnected");
+                        })
+                      }
+                    >
+                      Disconnect Google services
+                    </button>
+                  )}
+                </>
+              )}
+            </SettingsFrame>
           </div>
         </div>
       )}

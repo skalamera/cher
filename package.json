@@ -1,9 +1,10 @@
 {
-  "name": "cher",
+  "name": "clad",
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3017",
     "build": "next build --webpack",
+    "start:signin": "node --env-file=.env.signin.local node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3018",
     "start": "next start -H 127.0.0.1 -p 3017",
     "test": "node --import tsx --test tests/*.test.ts",
     "check": "tsc --noEmit"
@@ -11,6 +12,7 @@
   "dependencies": {
     "@fontsource/bodoni-moda": "^5.3.1",
     "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/italiana": "^5.3.1",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
@@ -20,6 +22,7 @@
     "jose": "^6.3.1",
     "lucide-react": "^1.94.0",
     "next": "^16.5.3",
+    "onnxruntime-web": "1.22.0",
     "pg": "^8.23.1",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3",

@@ -1,0 +1,21 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { initial, schema } from "../lib/model";
+import { profileReply } from "../lib/profile";
+test("Cher reads the current local profile without inventing missing details", () => {
+  const d = initial(true);
+  d.name = "Taylor";
+  d.age = "35";
+  d.gender = "Nonbinary";
+  assert.equal(profileReply(d, "what's my name"), "Your name is Taylor.");
+  assert.equal(profileReply(d, "How old am I?"), "You’re 35 years old.");
+  assert.match(profileReply(d, "What's my gender?")!, /Nonbinary/);
+  assert.match(profileReply(d, "Hi!")!, /Taylor/);
+  d.name = "Sam";
+  assert.equal(profileReply(d, "What’s my first name?"), "Your name is Sam.");
+  d.age = "";
+  assert.match(profileReply(d, "how old am i")!, /Settings/);
+  assert.equal(profileReply(d, "What should I wear for my age?"), undefined);
+  d.chats[0].messages[0].localOnly = true;
+  assert.ok(schema.parse(d).chats[0].messages[0].localOnly);
+});

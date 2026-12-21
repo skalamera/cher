@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { cats, uid, type Item } from "../lib/model";
 import { Camera, Upload, X, Undo2 } from "lucide-react";
 export async function canvas(src: Blob | string, max = 2200) {
@@ -18,59 +18,112 @@ export async function canvas(src: Blob | string, max = 2200) {
   }
 }
 export async function small(src: string) {
+  // Demo pieces occupy the right two columns of the four-by-four sample sheet.
+  if (/^[0-7]$/.test(src)) {
+    const sheet = await canvas("/sample.png");
+    const tile = document.createElement("canvas");
+    const size = sheet.width / 4;
+    tile.width = tile.height = Math.round(size);
+    tile
+      .getContext("2d")!
+      .drawImage(
+        sheet,
+        (2 + (Number(src) % 2)) * size,
+        Math.floor(Number(src) / 2) * size,
+        size,
+        size,
+        0,
+        0,
+        tile.width,
+        tile.height,
+      );
+    return tile.toDataURL("image/webp", 0.97);
+  }
   return (await canvas(src, 1024)).toDataURL("image/webp", 0.91);
 }
-type Review = { item: Item; raw: string; issues: string[] };
-async function processPhoto(file: File) {
+import { readSprint, saveSprint } from "../lib/store";
+import {
+  empty,
+  fields,
+  matches,
+  type Review,
+  type Draft,
+  type Tag,
+} from "../lib/sprint";
+type Cutout = { mask?: ArrayBuffer; issues: string[] };
+async function processPhoto(
+  file: File,
+  infer: (pixels: ArrayBuffer) => Promise<Cutout>,
+) {
   const c = await canvas(file),
-    ctx = c.getContext("2d")!,
-    w = c.width,
-    h = c.height,
-    raw = c.toDataURL("image/jpeg", 0.96);
-  const pixels = ctx.getImageData(0, 0, w, h).data.buffer;
-  const worker = new Worker("/mask.js");
-  try {
-    const result = await new Promise<{ pixels: ArrayBuffer; issues: string[] }>(
-      (resolve, reject) => {
-        worker.onmessage = (e) => resolve(e.data);
-        worker.onerror = reject;
-        worker.postMessage({ pixels, w, h }, [pixels]);
-      },
-    );
-    ctx.putImageData(
-      new ImageData(new Uint8ClampedArray(result.pixels), w, h),
-      0,
-      0,
-    );
-    return {
-      item: {
-        id: uid(),
-        name: "",
-        cat: "Other",
-        detail: "",
-        pics: [c.toDataURL("image/webp", 0.97)],
-      },
-      raw,
-      issues: result.issues,
-    } as Review;
-  } finally {
-    worker.terminate();
+    ctx = c.getContext("2d")!;
+  const thumbnail = document.createElement("canvas");
+  thumbnail.width = thumbnail.height = 320;
+  const smallCtx = thumbnail.getContext("2d")!;
+  smallCtx.drawImage(c, 0, 0, 320, 320);
+  const pixels = smallCtx.getImageData(0, 0, 320, 320).data;
+  let transparent = 0,
+    light = 0,
+    sharp = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 16) transparent++;
+    light += pixels[i + 1];
+    if (i >= 1280) sharp += Math.abs(pixels[i + 1] - pixels[i - 1279]);
   }
+  const area = 320 * 320;
+  const cutout = transparent > area * 0.005;
+  const raw = c.toDataURL(cutout ? "image/png" : "image/jpeg", 0.97);
+  const issues: string[] = [];
+  if (Math.min(c.width, c.height) < 500) issues.push("Low resolution");
+  if (!cutout) {
+    if (light / area < 65) issues.push("Low light");
+    if (sharp / area < 1.3) issues.push("Check focus");
+    const result = await infer(pixels.buffer);
+    issues.push(...result.issues);
+    if (result.mask) {
+      smallCtx.putImageData(
+        new ImageData(new Uint8ClampedArray(result.mask), 320, 320),
+        0,
+        0,
+      );
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(thumbnail, 0, 0, c.width, c.height);
+      ctx.restore();
+    }
+  }
+  return {
+    item: {
+      id: uid(),
+      name: "",
+      cat: "Other",
+      detail: "",
+      pics: [c.toDataURL("image/webp", 0.97)],
+    },
+    raw,
+    issues,
+  } as Review;
 }
+
 export function CameraInput({
   take,
   body = false,
   multiple = false,
+  onLive,
 }: {
   take: (f: File[]) => void;
   body?: boolean;
   multiple?: boolean;
+  onLive?: (value: boolean) => void;
 }) {
   const [live, setLive] = useState(false),
+    [encoding, setEncoding] = useState(false),
     [time, setTime] = useState(0),
     [error, setError] = useState(""),
     v = useRef<HTMLVideoElement>(null);
   useEffect(() => {
+    onLive?.(live);
     if (!live) return;
     let stop = false,
       s: MediaStream;
@@ -103,9 +156,12 @@ export function CameraInput({
     c.width = video.videoWidth;
     c.height = video.videoHeight;
     c.getContext("2d")!.drawImage(video, 0, 0);
+    setEncoding(true);
     c.toBlob(
       (b) => {
+        setEncoding(false);
         if (b) take([new File([b], "capture.jpg", { type: b.type })]);
+        else setError("Camera capture failed. Try again.");
       },
       "image/jpeg",
       0.97,
@@ -125,6 +181,7 @@ export function CameraInput({
     <>
       <div className="row">
         <button
+          disabled={encoding}
           onClick={() => {
             if (!navigator.mediaDevices)
               return setError("Camera requires HTTPS. Use upload instead.");
@@ -133,7 +190,7 @@ export function CameraInput({
           }}
         >
           <Camera />
-          {live ? "Close camera" : "Camera"}
+          {live ? (multiple ? "Finish capture" : "Close camera") : "Camera"}
         </button>
         <label className="btn">
           <Upload />
@@ -159,7 +216,7 @@ export function CameraInput({
             <div className={body ? "person" : ""}>{time || ""}</div>
           </div>
           <div className="row">
-            <button disabled={!!time} onClick={snap}>
+            <button disabled={!!time || encoding} onClick={snap}>
               Capture
             </button>
             <button onClick={() => setTime(time ? 0 : 5)}>
@@ -171,100 +228,377 @@ export function CameraInput({
     </>
   );
 }
+async function fingerprint(pic: string) {
+  const img = await canvas(/^[0-7]$/.test(pic) ? await small(pic) : pic, 160);
+  const mini = document.createElement("canvas");
+  mini.width = mini.height = 16;
+  const ctx = mini.getContext("2d")!;
+  // Normalize the framing so a closer shot can match an earlier photo.
+  const data = img
+    .getContext("2d")!
+    .getImageData(0, 0, img.width, img.height).data;
+  let l = img.width,
+    t = img.height,
+    r = -1,
+    b = -1;
+  for (let i = 3; i < data.length; i += 4)
+    if (data[i] > 100) {
+      const x = (i >> 2) % img.width,
+        y = Math.floor((i >> 2) / img.width);
+      l = Math.min(l, x);
+      r = Math.max(r, x);
+      t = Math.min(t, y);
+      b = Math.max(b, y);
+    }
+  if (r < 0) return "";
+  const w = r - l + 1,
+    h = b - t + 1,
+    scale = 16 / Math.max(w, h);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(
+    img,
+    l,
+    t,
+    w,
+    h,
+    (16 - w * scale) / 2,
+    (16 - h * scale) / 2,
+    w * scale,
+    h * scale,
+  );
+  return String.fromCharCode(...ctx.getImageData(0, 0, 16, 16).data);
+}
 export function Sprint({
+  user,
+  closet,
+  available,
+  enable,
+  busy,
+  lockClose,
+  close,
   done,
   tag,
 }: {
+  user: string;
+  closet: Item[];
+  available: boolean;
+  enable: (on: boolean) => Promise<void>;
+  busy: boolean;
+  lockClose: (locked: boolean) => void;
+  close: () => void;
   done: (items: Item[]) => void;
-  tag?: (pic: string) => Promise<Partial<Item>>;
+  tag?: (pic: string) => Promise<Tag>;
 }) {
-  const [batch, setBatch] = useState<Review[]>([]),
-    [pending, setPending] = useState(0),
+  const [draft, setDraft] = useState<Draft>(empty),
+    current = useRef(empty),
+    [phase, setPhase] = useState<"loading" | "resume" | "active">("loading"),
+    [library, setLibrary] = useState<Item[]>([]),
+    [live, setLive] = useState(false),
+    [writing, setWriting] = useState(false),
+    [storageError, setStorageError] = useState(false),
     [err, setError] = useState(""),
-    [index, setIndex] = useState(0),
+    [selected, select] = useState(""),
     [brush, setBrush] = useState("restore"),
     [bg, setBg] = useState("check"),
     [zoom, setZoom] = useState(1),
     [size, setSize] = useState(14);
-  const queue = useRef(Promise.resolve()),
-    c = useRef<HTMLCanvasElement>(null),
+  const { batch, jobs } = draft,
+    pending = jobs.length,
+    job = jobs[0];
+  const duplicates = useMemo(() => matches(batch, library), [batch, library]);
+  const needs = batch.map(
+    (row, i) => !!duplicates[i] || (!row.checked && !!row.issues.length),
+  );
+  const flagged = needs.filter(Boolean).length;
+  const index =
+    live || pending
+      ? -1
+      : selected
+        ? batch.findIndex((a) => a.item.id === selected)
+        : needs.findIndex(Boolean);
+  const duplicate = duplicates[index];
+  const c = useRef<HTMLCanvasElement>(null),
     raw = useRef<HTMLCanvasElement | null>(null),
     undo = useRef<string[]>([]),
     active = useRef(false),
     r = batch[index];
-  function add(files: File[], mode = "new") {
-    for (const f of files) {
-      setPending((n) => n + 1);
-      queue.current = queue.current.then(async () => {
-        try {
-          const next = await processPhoto(f);
-          if (tag && mode === "new")
-            try {
-              const t = await tag(next.item.pics[0]);
-              if (t.cat && cats.includes(t.cat)) next.item.cat = t.cat;
-              next.item.name = t.name || "";
-              next.item.detail = t.detail || "";
-            } catch {
-              setError("Auto-tagging unavailable. Enter the details below.");
-            }
-          setBatch((old) =>
-            mode === "new"
-              ? [...old, next]
-              : old.map((a, i) =>
-                  i !== index
-                    ? a
-                    : mode === "replace"
-                      ? {
-                          ...next,
-                          item: {
-                            ...a.item,
-                            pics: [next.item.pics[0], ...a.item.pics.slice(1)],
-                          },
-                        }
-                      : {
-                          ...a,
-                          item: {
-                            ...a.item,
-                            pics: [...a.item.pics, next.item.pics[0]],
-                          },
-                          issues: [...a.issues, ...next.issues],
-                        },
-                ),
-          );
-        } catch {
-          setError("Could not read that photo. Try a JPEG, PNG or WebP.");
-        } finally {
-          setPending((n) => n - 1);
-        }
+  const persist = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    lockClose(writing || storageError);
+    return () => lockClose(false);
+  }, [writing, storageError, lockClose]);
+  function change(next: Draft) {
+    const previous = current.current;
+    current.current = next;
+    setDraft(next);
+    setWriting(true);
+    const task = saveSprint(user, previous, next);
+    persist.current = task;
+    task
+      .catch(() => setStorageError(true))
+      .finally(() => {
+        if (persist.current === task) setWriting(false);
       });
+  }
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = await readSprint(user);
+      const known = [];
+      for (const item of closet) {
+        if (cancelled) return;
+        known.push(
+          item.fingerprint
+            ? item
+            : {
+                ...item,
+                fingerprint: await fingerprint(item.pics[0]).catch(() => ""),
+              },
+        );
+      }
+      if (cancelled) return;
+      setLibrary(known);
+      current.current = saved;
+      setDraft(saved);
+      setPhase(saved.batch.length || saved.jobs.length ? "resume" : "active");
+    })().catch(() =>
+      setError(
+        "Couldn’t open your Sprint. Check browser storage and reopen Add pieces.",
+      ),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+  const worker = useRef<Worker | null>(null);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      worker.current?.terminate();
+      worker.current = null;
+    };
+  }, []);
+  function infer(pixels: ArrayBuffer): Promise<Cutout> {
+    return new Promise((resolve) => {
+      const fallback = () => {
+        worker.current?.terminate();
+        worker.current = null;
+        resolve({
+          issues: ["Automatic cutout unavailable. Original kept for review."],
+        });
+      };
+      if (closed.current) return fallback();
+      try {
+        const w = (worker.current ??= new Worker("/mask.js", {
+          type: "module",
+        }));
+        w.onmessage = (e) => resolve(e.data);
+        w.onerror = fallback;
+        w.postMessage(pixels, [pixels]);
+      } catch {
+        fallback();
+      }
+    });
+  }
+  function add(files: File[], mode = "new") {
+    if (!files.length || closed.current) return;
+    setError("");
+    if (mode === "new") {
+      select("");
+      setView(0);
     }
+    change({
+      ...current.current,
+      jobs: [
+        ...current.current.jobs,
+        ...files.map((file) => ({
+          id: uid(),
+          file,
+          mode,
+          target: mode === "new" ? undefined : r?.item.id,
+        })),
+      ],
+    });
+  }
+  useEffect(() => {
+    if (!job || phase !== "active" || storageError) return;
+    let stopped = false;
+    const cancelled = () =>
+      stopped || closed.current || current.current.jobs[0] !== job;
+    (async () => {
+      try {
+        await persist.current;
+      } catch {
+        return;
+      }
+      if (cancelled()) return;
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        await job.file.arrayBuffer(),
+      );
+      const sourceHash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+      if (cancelled()) return;
+      const original = current.current.batch.find(
+        (a) => a.item.sourceHash === sourceHash,
+      );
+      if (original && job.mode === "new") {
+        const { batch, jobs } = current.current;
+        change({
+          batch: [
+            ...batch,
+            {
+              ...original,
+              keep: undefined,
+              item: { ...original.item, id: job.id },
+            },
+          ],
+          jobs: jobs.slice(1),
+        });
+        return;
+      }
+      const next = await processPhoto(job.file, infer);
+      next.item.sourceHash = sourceHash;
+      if (cancelled()) return;
+      next.item.id = job.id;
+      next.item.fingerprint = await fingerprint(next.item.pics[0]);
+      if (cancelled()) return;
+      if (job.mode === "new") {
+        const match = library.find((a) => a.sourceHash === sourceHash);
+        if (match) {
+          next.item = {
+            ...next.item,
+            name: match.name,
+            cat: match.cat,
+            detail: match.detail,
+          };
+        } else if (
+          tag &&
+          !next.issues.some((x) => x.includes("cutout unavailable"))
+        ) {
+          try {
+            const { name, cat, uncertain, ...labels } = await tag(
+              next.item.pics[0],
+            );
+            next.item.name = name;
+            next.labels = labels;
+            if (cats.includes(cat)) next.item.cat = cat;
+            if (
+              !name ||
+              !labels.type ||
+              !labels.color ||
+              uncertain ||
+              !cats.includes(cat)
+            )
+              next.issues.push("Check identification");
+          } catch {
+            next.issues.push("Gemini unavailable. Check the details manually.");
+          }
+        }
+        if (!next.item.name.trim()) next.issues.push("Add an item name");
+      }
+      if (cancelled()) return;
+      const { batch, jobs } = current.current;
+      const rows =
+        job.mode === "new"
+          ? [...batch, next]
+          : batch.map((a) => {
+              if (a.item.id !== job.target) return a;
+              if (job.mode === "replace")
+                return {
+                  ...a,
+                  checked: false,
+                  keep: undefined,
+                  issues: next.issues,
+                  raw: next.raw,
+                  item: {
+                    ...a.item,
+                    fingerprint: next.item.fingerprint,
+                    sourceHash,
+                    pics: [next.item.pics[0], ...a.item.pics.slice(1)],
+                  },
+                };
+              return {
+                ...a,
+                checked: false,
+                angles: [...(a.angles || []), next.raw],
+                issues: [...a.issues, ...next.issues],
+                item: { ...a.item, pics: [...a.item.pics, next.item.pics[0]] },
+              };
+            });
+      change({ batch: rows, jobs: jobs.slice(1) });
+    })().catch(() => {
+      if (cancelled()) return;
+      setError("Couldn’t read " + job.file.name + ". Try a JPEG, PNG or WebP.");
+      change({ ...current.current, jobs: current.current.jobs.slice(1) });
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [job, phase, storageError]);
+  function edit(patch: Partial<Review>) {
+    change({
+      ...draft,
+      batch: batch.map((a, i) => (i === index ? { ...a, ...patch } : a)),
+    });
   }
   function update(change: Partial<Item>) {
-    setBatch((old) =>
-      old.map((a, i) =>
-        i === index ? { ...a, item: { ...a.item, ...change } } : a,
-      ),
+    edit({ item: { ...r.item, ...change } });
+  }
+  function focus(id = "") {
+    select(id);
+    setView(0);
+  }
+  function remove() {
+    change({ ...draft, batch: batch.filter((a) => a !== r) });
+    focus();
+  }
+  function discard() {
+    if (confirm("Discard this Sprint and its temporary photos?")) {
+      worker.current?.terminate();
+      worker.current = null;
+      setStorageError(false);
+      change(empty);
+      focus();
+      setPhase("active");
+      setError("");
+    }
+  }
+  function approve() {
+    done(
+      batch.map(({ item, labels }) => ({
+        ...item,
+        name: item.name.trim() || item.cat + " item",
+        detail: [...(labels ? fields.map((k) => labels[k]) : []), item.detail]
+          .filter(Boolean)
+          .join(", "),
+      })),
     );
   }
   const [view, setView] = useState(0),
     src = r?.item.pics[view];
-  const originals = useRef(new Map<string, string>());
   useEffect(() => {
     if (!r || !src) return;
     let valid = true;
+    setZoom(1);
     undo.current = [];
     raw.current = null;
-    Promise.all([
-      canvas(src),
-      canvas(originals.current.get(r.item.id + ":" + view) || r.raw),
-    ]).then(([img, o]) => {
-      if (valid && c.current) {
-        raw.current = o;
-        c.current.width = img.width;
-        c.current.height = img.height;
-        c.current.getContext("2d")!.drawImage(img, 0, 0);
-      }
-    });
+    Promise.all([canvas(src), canvas(r.angles?.[view - 1] || r.raw)]).then(
+      ([img, o]) => {
+        if (valid && c.current) {
+          raw.current = o;
+          c.current.parentElement?.scrollTo(0, 0);
+          c.current.style.setProperty(
+            "--ratio",
+            String(img.width / img.height),
+          );
+          c.current.width = img.width;
+          c.current.height = img.height;
+          c.current.getContext("2d")!.drawImage(img, 0, 0);
+        }
+      },
+    );
     return () => {
       valid = false;
     };
@@ -298,213 +632,372 @@ export function Sprint({
       ),
     });
   }
+  const count = batch.length + jobs.filter((j) => j.mode === "new").length;
+  const progress = (
+    <section className="sprint-status" aria-live="polite">
+      <strong>
+        {batch.length} of {count} processed · {flagged} need review
+      </strong>
+      <progress max={count || 1} value={batch.length} />
+      <small>
+        {storageError
+          ? "Draft save failed. Check storage before closing."
+          : phase === "resume"
+            ? "Paused on this device"
+            : writing
+              ? "Saving on this device…"
+              : pending
+                ? "Processing photos…"
+                : "Saved on this device"}
+      </small>
+    </section>
+  );
+  if (phase === "loading") return <p>{err || "Opening Closet Sprint…"}</p>;
+  if (phase === "resume")
+    return (
+      <>
+        <h2>Continue Closet Sprint?</h2>
+        {progress}
+        <button className="primary" onClick={() => setPhase("active")}>
+          Resume sprint
+        </button>
+        <button onClick={discard}>Discard sprint</button>
+      </>
+    );
   return (
     <>
       <h2>Closet Sprint</h2>
-      <p>
-        Use a plain, contrasting background. Keep the whole piece in frame with
-        light on both sides.
-      </p>
-      <CameraInput multiple take={(files) => add(files)} />
-      <p>
-        {pending
-          ? "Processing " + pending + "…"
-          : batch.length +
-            " pieces · " +
-            batch.filter((x) => x.issues.length).length +
-            " flagged"}
-      </p>
-      {err}
-      <div className="row">
-        {batch.map((a, i) => (
-          <button
-            key={a.item.id}
-            className={i === index ? "active" : ""}
-            onClick={() => {
-              setIndex(i);
-              setView(0);
-            }}
-          >
-            {i + 1}
-            {a.issues.length ? " !" : ""}
-          </button>
-        ))}
-      </div>
-      {r && (
+      {!live && (
         <>
-          <div className={"editor " + bg}>
-            <canvas
-              ref={c}
-              style={{ width: zoom * 100 + "%" }}
-              onPointerDown={(e) => {
-                if (!raw.current) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                active.current = true;
-                undo.current = [...undo.current.slice(-3), src];
-                paint(e);
-              }}
-              onPointerMove={paint}
-              onPointerUp={commit}
-              onPointerCancel={commit}
-            />
-          </div>
-          <div className="row">
-            {["restore", "erase"].map((s) => (
-              <button
-                key={s}
-                className={brush === s ? "active" : ""}
-                onClick={() => setBrush(s)}
-              >
-                {s}
-              </button>
-            ))}
-            <button
-              aria-label="Undo brush"
-              onClick={async () => {
-                const old = undo.current.pop();
-                if (old && c.current) {
-                  const ctx = c.current.getContext("2d")!;
-                  ctx.clearRect(0, 0, c.current.width, c.current.height);
-                  ctx.drawImage(await canvas(old), 0, 0);
-                  active.current = true;
-                  commit();
-                }
-              }}
-            >
-              <Undo2 />
-            </button>
-            <select
-              aria-label="Backdrop"
-              value={bg}
-              onChange={(e) => setBg(e.target.value)}
-            >
-              <option value="check">Grid</option>
-              <option>White</option>
-              <option>Black</option>
-            </select>
-          </div>
-          <label>
-            Zoom
-            <input
-              type="range"
-              min="1"
-              max="4"
-              step=".25"
-              value={zoom}
-              onChange={(e) => setZoom(+e.target.value)}
-            />
-          </label>
-          <label>
-            Brush
-            <input
-              type="range"
-              min="2"
-              max="45"
-              value={size}
-              onChange={(e) => setSize(+e.target.value)}
-            />
-          </label>
-          <p>{r.issues.join(" · ")}</p>
-          <input
-            placeholder="Item name"
-            value={r.item.name}
-            onChange={(e) => update({ name: e.target.value })}
-          />
-          <select
-            aria-label="Category"
-            value={r.item.cat}
-            onChange={(e) => update({ cat: e.target.value as Item["cat"] })}
-          >
-            {cats.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <input
-            placeholder="Color, fabric, brand"
-            value={r.item.detail}
-            onChange={(e) => update({ detail: e.target.value })}
-          />
           <p>
-            Optional •{" "}
-            {r.item.cat === "Shoes"
-              ? "Add a side or sole view."
-              : r.item.cat === "Bags"
-                ? "Show straps and hardware."
-                : "Add a back view or close-up of a pattern or logo."}
+            Take one photo per piece, or upload a batch. Keep the whole piece in
+            frame against a contrasting background.
           </p>
-          <div className="row">
-            {r.item.pics.map((_, i) => (
-              <button
-                key={i}
-                className={view === i ? "active" : ""}
-                onClick={() => setView(i)}
-              >
-                View {i + 1}
-              </button>
-            ))}
-            <label className="btn">
-              Add angle
-              <input
-                className="sr"
-                type="file"
-                accept="image/*"
-                disabled={!!pending}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  setPending((n) => n + 1);
-                  try {
-                    const a = await processPhoto(file);
-                    originals.current.set(
-                      r.item.id + ":" + r.item.pics.length,
-                      a.raw,
-                    );
-                    update({ pics: [...r.item.pics, a.item.pics[0]] });
-                    setView(r.item.pics.length);
-                  } catch {
-                    setError("Try another photo.");
-                  } finally {
-                    setPending((n) => n - 1);
-                  }
-                }}
-              />
-            </label>
-            <label className="btn">
-              Replace front
-              <input
-                className="sr"
-                type="file"
-                disabled={!!pending}
-                accept="image/*"
-                onChange={(e) => {
-                  setView(0);
-                  add(Array.from(e.target.files || []), "replace");
-                }}
-              />
-            </label>
+          <div className="sprint-info">
             <button
-              disabled={!!pending}
-              onClick={() => {
-                setBatch(batch.filter((_, i) => i !== index));
-                setIndex(0);
-                setView(0);
-              }}
+              aria-pressed={!!tag}
+              disabled={!available || !!pending || busy}
+              onClick={() =>
+                enable(!tag).catch(() =>
+                  setError(
+                    "Couldn’t change Gemini access. Check Models in Settings.",
+                  ),
+                )
+              }
             >
-              <X />
-              Remove
+              {tag ? "Disable" : "Enable"} Gemini identification
+            </button>
+            <small>
+              {available
+                ? "When enabled, new cutouts go to Gemini for labels. Material is an estimate. API charges may apply."
+                : "Configure Gemini and AI access in Settings → Models for automatic labels."}
+            </small>
+          </div>
+        </>
+      )}
+      <CameraInput multiple take={(files) => add(files)} onLive={setLive} />
+      {(!!count || storageError) && progress}
+      {err && <p role="alert">{err}</p>}
+      {storageError && (
+        <button
+          onClick={async () => {
+            try {
+              persist.current = saveSprint(user, empty, draft, true);
+              await persist.current;
+              setStorageError(false);
+            } catch {
+              setError("Free up browser storage and try again.");
+            }
+          }}
+        >
+          Retry local save
+        </button>
+      )}
+      {!live && !!count && (
+        <>
+          <div className="row">
+            <button disabled={writing || busy || storageError} onClick={close}>
+              Save & exit
+            </button>
+            <button disabled={busy} onClick={discard}>
+              Discard sprint
             </button>
           </div>
+          <small>
+            Drafts include original photos in this browser until saved to your
+            closet or discarded.
+          </small>
+        </>
+      )}
+      {!live && !pending && !!batch.length && (
+        <>
+          <div className="row sprint-strip">
+            {batch.map((a, i) => (
+              <button
+                key={a.item.id}
+                className={i === index ? "active" : ""}
+                title={a.item.name || "Piece " + (i + 1)}
+                onClick={() => focus(a.item.id)}
+              >
+                {i + 1}
+                {needs[i] ? " !" : ""}
+                <img alt="" src={a.item.pics[0]} />
+              </button>
+            ))}
+          </div>
+          {flagged > 0 && (!needs[index] || selected) && (
+            <button onClick={() => focus()}>Review flagged pieces</button>
+          )}
+          {r && (
+            <>
+              {duplicate && (
+                <div className="sprint-info">
+                  <strong>
+                    Possible duplicate · {duplicate.name || "Earlier piece"}
+                  </strong>
+                  <div className="row">
+                    <button onClick={remove}>Skip duplicate</button>
+                    {duplicates.filter(
+                      (d, i) =>
+                        d &&
+                        d.sourceHash &&
+                        d.sourceHash === batch[i].item.sourceHash,
+                    ).length > 1 && (
+                      <button
+                        onClick={() => {
+                          change({
+                            ...draft,
+                            batch: batch.filter(
+                              (row, i) =>
+                                !duplicates[i] ||
+                                !duplicates[i]?.sourceHash ||
+                                duplicates[i]?.sourceHash !==
+                                  row.item.sourceHash,
+                            ),
+                          });
+                          focus();
+                        }}
+                      >
+                        Skip all identical photos
+                      </button>
+                    )}
+                    <button onClick={() => edit({ keep: duplicate.id })}>
+                      Keep both
+                    </button>
+                  </div>
+                </div>
+              )}
+              {r.issues.length > 0 && !r.checked && (
+                <small>
+                  {r.issues
+                    .filter(
+                      (x) => !r.item.name.trim() || x !== "Add an item name",
+                    )
+                    .join(" · ")}
+                </small>
+              )}
+              <div className={"editor " + bg}>
+                <canvas
+                  ref={c}
+                  style={{
+                    width: `min(${zoom * 100}%, calc(${zoom} * var(--editor-height) * var(--ratio, 1)))`,
+                  }}
+                  onPointerDown={(e) => {
+                    if (!raw.current) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    active.current = true;
+                    undo.current = [...undo.current.slice(-3), src];
+                    paint(e);
+                  }}
+                  onPointerMove={paint}
+                  onPointerUp={commit}
+                  onPointerCancel={commit}
+                />
+              </div>
+              <div className="row">
+                {["restore", "erase"].map((s) => (
+                  <button
+                    key={s}
+                    className={brush === s ? "active" : ""}
+                    onClick={() => setBrush(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+                <button
+                  aria-label="Undo brush"
+                  onClick={async () => {
+                    const old = undo.current.pop();
+                    if (old && c.current) {
+                      const ctx = c.current.getContext("2d")!;
+                      ctx.clearRect(0, 0, c.current.width, c.current.height);
+                      ctx.drawImage(await canvas(old), 0, 0);
+                      active.current = true;
+                      commit();
+                    }
+                  }}
+                >
+                  <Undo2 />
+                </button>
+                <button
+                  onClick={() => {
+                    if (!raw.current || !c.current) return;
+                    const el = c.current,
+                      ctx = el.getContext("2d")!;
+                    undo.current = [...undo.current.slice(-3), src];
+                    ctx.clearRect(0, 0, el.width, el.height);
+                    ctx.drawImage(raw.current, 0, 0);
+                    active.current = true;
+                    commit();
+                  }}
+                >
+                  Restore all
+                </button>
+                <select
+                  aria-label="Backdrop"
+                  value={bg}
+                  onChange={(e) => setBg(e.target.value)}
+                >
+                  <option value="check">Grid</option>
+                  <option>White</option>
+                  <option>Black</option>
+                </select>
+              </div>
+              <label>
+                Zoom
+                <input
+                  type="range"
+                  min="1"
+                  max="4"
+                  step=".25"
+                  value={zoom}
+                  onChange={(e) => setZoom(+e.target.value)}
+                />
+              </label>
+              <label>
+                Brush
+                <input
+                  type="range"
+                  min="2"
+                  max="45"
+                  value={size}
+                  onChange={(e) => setSize(+e.target.value)}
+                />
+              </label>
+
+              <input
+                placeholder="Item name"
+                value={r.item.name}
+                onChange={(e) => update({ name: e.target.value })}
+              />
+              <select
+                aria-label="Category"
+                value={r.item.cat}
+                onChange={(e) => update({ cat: e.target.value as Item["cat"] })}
+              >
+                {cats.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              {r.labels && (
+                <div className="sprint-fields">
+                  {fields.map((k) => (
+                    <label key={k}>
+                      {k}
+                      <input
+                        value={r.labels![k]}
+                        onChange={(e) =>
+                          edit({
+                            labels: { ...r.labels!, [k]: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              <input
+                placeholder={r.labels ? "Notes" : "Color, fabric, brand"}
+                value={r.item.detail}
+                onChange={(e) => update({ detail: e.target.value })}
+              />
+              <p>
+                Optional •{" "}
+                {r.item.cat === "Shoes"
+                  ? "Add a side or sole view."
+                  : r.item.cat === "Bags"
+                    ? "Show straps and hardware."
+                    : "Add a back view or close-up of a pattern or logo."}
+              </p>
+              <div className="row">
+                {r.item.pics.map((_, i) => (
+                  <button
+                    key={i}
+                    className={view === i ? "active" : ""}
+                    onClick={() => setView(i)}
+                  >
+                    View {i + 1}
+                  </button>
+                ))}
+                <label className="btn">
+                  Add angle
+                  <input
+                    className="sr"
+                    type="file"
+                    accept="image/*"
+                    disabled={!!pending}
+                    onChange={(e) => {
+                      if (e.target.files?.length) {
+                        setView(r.item.pics.length);
+                        add(Array.from(e.target.files), "angle");
+                      }
+                    }}
+                  />
+                </label>
+                <label className="btn">
+                  Replace front
+                  <input
+                    className="sr"
+                    type="file"
+                    disabled={!!pending}
+                    accept="image/*"
+                    onChange={(e) => {
+                      setView(0);
+                      add(Array.from(e.target.files || []), "replace");
+                    }}
+                  />
+                </label>
+                <button disabled={!!pending} onClick={remove}>
+                  <X /> Remove
+                </button>
+              </div>
+              {needs[index] && !duplicate && (
+                <button
+                  onClick={() => {
+                    edit({ checked: true });
+                    focus();
+                  }}
+                >
+                  Mark reviewed
+                </button>
+              )}
+            </>
+          )}
           <button
             className="primary"
-            disabled={!!pending}
-            onClick={() =>
-              done(
-                batch.map(({ item }) => ({
-                  ...item,
-                  name: item.name.trim() || item.cat + " item",
-                })),
+            disabled={
+              busy ||
+              writing ||
+              duplicates.some(Boolean) ||
+              batch.some(
+                (a) =>
+                  !a.checked &&
+                  !!a.issues.length &&
+                  a.issues.some((x) => x !== "Add an item name") &&
+                  batch.length > 1,
               )
             }
+            onClick={approve}
           >
             Approve {batch.length} and save
           </button>

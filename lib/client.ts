@@ -24,10 +24,38 @@ export function bounds(day: string) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
+export async function deviceCity() {
+  if (typeof navigator === "undefined" || !navigator.geolocation) return "";
+  try {
+    const p = await new Promise<GeolocationPosition>((ok, no) =>
+      navigator.geolocation.getCurrentPosition(ok, no, { timeout: 6000 }),
+    );
+    const lat = Number(p.coords.latitude.toFixed(2));
+    const lon = Number(p.coords.longitude.toFixed(2));
+    const cacheKey = `clad.weatherCity.${lat},${lon}`;
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) return cached;
+    const response = await fetch(
+      "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=" +
+        lat +
+        "&longitude=" +
+        lon +
+        "&localityLanguage=en",
+    );
+    if (!response.ok) return "";
+    const place = await response.json();
+    const name = place.city || place.locality || place.principalSubdivision || "";
+    if (name) localStorage.setItem(cacheKey, name);
+    return name;
+  } catch {
+    return "";
+  }
+}
 export async function context(d: Data, day: string, demo: boolean) {
   const conditions: string[] = [],
     events: string[] = [];
   if (demo) return { weather: "64°F · Partly cloudy", events: ["Lunch"] };
+  let place = d.geo ? d.weatherCity || "" : d.city;
   if (d.city || d.geo)
     try {
       let lat: number, lon: number;
@@ -46,7 +74,9 @@ export async function context(d: Data, day: string, demo: boolean) {
         ).json();
         lat = r.results[0].latitude;
         lon = r.results[0].longitude;
+        place = r.results[0].name || d.city;
       }
+      if (d.geo) place = (await deviceCity()) || place;
       const r = await (
         await fetch(
           "https://api.open-meteo.com/v1/forecast?latitude=" +
@@ -92,7 +122,7 @@ export async function context(d: Data, day: string, demo: boolean) {
   } catch {
     status = "Reconnect calendar";
   }
-  return { weather: conditions.join(" · "), events, status };
+  return { weather: conditions.join(" · "), events, status, place };
 }
 export const lookup = (items: Item[], ids: string[]) =>
   ids.map((id) => items.find((i) => i.id === id)).filter((i): i is Item => !!i);
@@ -171,6 +201,7 @@ export async function renderLook(
   ids: string[],
   ai: AI,
   resize = small,
+  previousFix = "",
 ) {
   const pieces = lookup(d.items, ids),
     refs = d.refs.filter(Boolean).slice(0, Math.max(1, 15 - pieces.length));
@@ -195,14 +226,23 @@ export async function renderLook(
     garments: pieces.map((i) => i.name),
     additionalDetailViewsInOrder: extra.map((x) => pieces[x.index].name),
   };
-  let fix = "";
-  for (let i = 0; i < 2; i++) {
+  // Only retry a mismatch once. Keep the last render available for human review.
+  async function attempt(fix: string) {
     const { image } = await ai("render", { ...info, fix }, images);
     const verdict = await ai("judge", info, [await resize(image), ...images]);
-    if (verdict.pass) return image as string;
-    fix = verdict.fix;
+    return {
+      image: image as string,
+      pass: verdict.pass,
+      fix: String(verdict.fix ?? "").trim(),
+    };
   }
-  throw Error(
-    "The preview missed a detail. Showing your actual pieces instead.",
-  );
+  const first = await attempt(previousFix);
+  if (first.pass) return first.image;
+  const second = await attempt(first.fix);
+  if (second.pass) return second.image;
+  return {
+    image: second.image,
+    warning:
+      second.fix || "Some details may differ from your reference photos.",
+  };
 }

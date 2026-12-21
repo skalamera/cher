@@ -88,24 +88,30 @@ test("try-on retries one mismatch with feedback and retains extra reference deta
   assert.equal(result, "try-on");
   assert.deepEqual(tasks, ["render", "judge", "render", "judge"]);
 });
-test("two mismatches stop generation and request a cutout fallback", async () => {
+test("two mismatches keep the second preview and its review note through restore", async () => {
   const d = initial(true);
   d.refs = ["face"];
+  const longNote = "Visible details. ".repeat(16) + "The hat is missing.";
   let renders = 0;
-  await assert.rejects(
-    renderLook(
-      d,
-      ["0"],
-      async (task) => {
-        if (task === "render") {
-          renders++;
-          return { image: "bad" };
-        }
-        return { pass: false, fix: "identity" };
-      },
-      async (x) => x,
-    ),
-    /actual pieces/,
+  const image = "data:image/png;base64,AAAA";
+  const result = await renderLook(
+    d,
+    ["0"],
+    async (task) => {
+      if (task === "render")
+        return { image: ++renders === 1 ? "first" : image };
+      return {
+        pass: false,
+        fix: renders === 1 ? "Logo" : longNote,
+      };
+    },
+    async (x) => x,
   );
   assert.equal(renders, 2);
+  assert.deepEqual(result, { image, warning: longNote });
+  assert.deepEqual(
+    schema.parse({ ...d, refs: [], previews: { look: result, legacy: image } })
+      .previews,
+    { look: result, legacy: image },
+  );
 });
