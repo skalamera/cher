@@ -57,6 +57,7 @@ import {
   requestedDay,
   hypotheticalWear,
   sentenceStop,
+  recordStatement,
   needsContext,
   rememberable,
   wornLookupDay,
@@ -824,13 +825,15 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         answer(q, "Add your first piece in Closet to get started.");
         return;
       }
-      // Record inputs track only the first-person "I wore" sentences, so a
-      // hypothetical "what if she wore flats tomorrow?" ahead of "I wore
-      // boots Friday." cannot leak its date or items into the record. The
+      // Record inputs track only the factual "I wore" part of each sentence,
+      // so a hypothetical "what if she wore flats tomorrow?" ahead of "I
+      // wore boots Friday." or a trailing "..., what if I wore flats
+      // tomorrow?" cannot leak its date or items into the record. The
       // shared stop keeps a decimal size ("8.5") inside its sentence.
       const statements = q
         .split(sentenceStop)
-        .filter((sentence) => /\bi wore\b/i.test(sentence))
+        .map(recordStatement)
+        .filter(Boolean)
         .join(". ");
       const recordText = statements || q;
       const words = recordText
@@ -840,8 +843,9 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       const pin = relevant(d, q)[0],
         ids = combos(d.items, pin)[0];
       // A hypothetical "suppose/if/say I wore boots, which dress fits?" asks
-      // for a suggestion; only a real statement opens Record outfit.
-      if (/\bi wore/i.test(q) && !hypotheticalWear(q)) {
+      // for a suggestion; only a real statement (a literal "I wore" ahead of
+      // any opener) opens Record outfit.
+      if (statements && !hypotheticalWear(q)) {
         const exact = d.items.filter((i) =>
           words.some((w) => i.name.toLowerCase().split(/\W+/).includes(w)),
         );

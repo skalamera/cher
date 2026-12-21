@@ -51,24 +51,41 @@ const clauseStop = /[?!;,]|(?<!\d)\.|\.(?!\d)/;
 // unopened first-person statement is a statement even when a later clause
 // muses ("I wore boots Friday, what if I had worn loafers instead?"), so
 // every first-person clause must be opened. Openers only reach forward, so
-// the first first-person clause decides for all of them in one pass.
+// the first first-person clause decides for all of them in one pass. The
+// same rule holds across sentences: "I wore boots Friday. What if I wore
+// flats?" is the comma form with a different separator, so the message is
+// hypothetical only when EVERY sentence holding a first-person form is opened.
 export const hypotheticalWear = (question: string) => {
   // When the message states a first-person past form anywhere, only
   // sentences holding that form may count: a third-person "what if she wore"
   // elsewhere must not suppress an explicit record request.
   const hasMine = firstPersonPast.test(question);
-  return question.split(sentenceStop).some((sentence) => {
+  const verdicts = question.split(sentenceStop).map((sentence) => {
     const clauses = sentence.split(",");
     const opened = (verb: number) =>
       clauses.slice(0, verb + 1).some((c) => hypothetical.test(c));
     for (let i = 0; i < clauses.length; i++) {
       if (firstPersonPast.test(clauses[i])) return opened(i);
     }
-    if (hasMine) return false;
+    // No first-person form in this sentence: abstain when another has one.
+    if (hasMine) return undefined;
     const verb = clauses.findIndex((c) => past.test(c));
     return verb >= 0 && opened(verb);
   });
+  const decided = verdicts.filter((v): v is boolean => v !== undefined);
+  return hasMine ? decided.every(Boolean) : decided.some(Boolean);
 };
+// The factual part of a Record sentence: the clauses ahead of the first
+// hypothetical opener ("I wore boots Friday, what if I wore flats tomorrow?"
+// -> "I wore boots Friday"), or "" when no literal "I wore" is left there
+// ("I was wearing boots, what if I wore flats?"). Item names and the day of
+// a record come from this prefix only, so a musing cannot leak into it.
+export function recordStatement(sentence: string) {
+  const clauses = sentence.split(",");
+  const opener = clauses.findIndex((c) => hypothetical.test(c));
+  const fact = opener < 0 ? sentence : clauses.slice(0, opener).join(",");
+  return /\bi wore\b/i.test(fact) ? fact : "";
+}
 export function requestedDay(
   question: string,
   now = new Date(),
@@ -175,19 +192,22 @@ export function requestedDay(
       const start = before(".?!;");
       const end = after(sentenceStop);
       const sentence = question.slice(start, end);
-      // The hypothetical test is scoped to the clauses from the sentence
-      // start through the weekday clause; a past weekday clause that is
-      // hypothetical never falls through into the multi-clause branches.
-      // Every branch also honours the sentence-wide first-person contract of
-      // hypotheticalWear, so requestedDay and the Record gate agree.
+      // A past weekday clause defers to the sentence-wide first-person
+      // contract of hypotheticalWear, so requestedDay and the Record gate
+      // agree ("I wore boots, what if I wore flats Friday?" is a statement
+      // about last Friday). Only a sentence with no first-person form keeps
+      // the local scan for an opener between the sentence start and the
+      // weekday clause ("Suppose she wore boots, Friday?"). A hypothetical
+      // past weekday clause never falls through into the multi-clause branches.
       const clausePast = past.test(clause);
       let isPast =
         clausePast &&
-        !question
-          .slice(start, after(clauseStop))
-          .split(",")
-          .some((c) => hypothetical.test(c)) &&
-        !hypotheticalWear(sentence);
+        !hypotheticalWear(sentence) &&
+        (firstPersonPast.test(sentence) ||
+          !question
+            .slice(start, after(clauseStop))
+            .split(",")
+            .some((c) => hypothetical.test(c)));
       if (!clausePast && question.includes(",")) {
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
