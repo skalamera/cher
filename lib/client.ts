@@ -221,7 +221,7 @@ export function requestedDay(
     // durations within the day ("for the last 30 minutes of my shift") name
     // no earlier event.
     const anchor = new RegExp(
-      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time(?<!\\bfor\\s+the\\s+(?:last|previous)\\s+time)|${weekdays.join("|")})|(?:to|at|for)\\s+(?:the|our|my|a|an)\\s+(?:last|previous)\\s+(?!(?:minute|second|moment|time)\\b|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|few|several)\\s+(?:seconds?|minutes?|hours?)\\b)\\w+|yesterday|ago|this morning|earlier)\\b`,
+      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time(?<!\\bfor\\s+the\\s+(?:last|previous)\\s+time)|${weekdays.join("|")})|(?:to|at|for)\\s+(?:the|our|my|a|an)\\s+(?:last|previous)\\s+(?!(?:minute|second|hour|moment|time)\\b|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:seconds?|minutes?|hours?)\\b)\\w+|yesterday|ago|this morning|earlier)\\b`,
       "i",
     );
     if (!modal.test(clause)) {
@@ -269,13 +269,24 @@ export function requestedDay(
         // only" restricts the fact and stays a statement. A contrast AFTER
         // the weekday ("boots this Friday but what if ...") leaves the list
         // factual. Shared by both arms so "this Friday" and a bare "Friday"
-        // read the same sentence alike.
+        // read the same sentence alike. "but for Friday" opens the same
+        // contrast. A "<day> only" restriction in the weekday's own clause
+        // keeps the fact even when a separate request follows ("..., but
+        // Friday only, what about boots for the weekend?"), and a contracted
+        // future ("but this Friday it'll be too cold") is a planning cue
+        // like the full modal.
         const contrasted =
-          /^\s*but(?:\s+on)?\s*$/i.test(
+          /^\s*but(?:\s+(?:on|for))?\s*$/i.test(
             question.slice(before(".?!;,\n"), pos),
           ) &&
+          !/^(?:this\s+)?\w+\s+only\s*$/i.test(
+            question.slice(pos, after(clauseStop)),
+          ) &&
           clausesOf(question.slice(pos, end)).some(
-            (c) => asked.test(stripEventShow(c)) || hypothetical.test(c),
+            (c) =>
+              asked.test(stripEventShow(c)) ||
+              hypothetical.test(c) ||
+              /['’]ll\b/i.test(c),
           );
         if (modifier === "this") {
           // Earlier clauses (clausesOf, so a conjunction or dash lead splits
@@ -360,15 +371,41 @@ export function requestedDay(
           // contrasted against the weekday ("I wore jeans, boots on Friday,
           // I wore flats last week").
           const tail = clausesOf(question.slice(pos, end)).slice(1);
-          const tailPast = tail.findIndex(
-            (c) => past.test(c) && !anchor.test(c),
+          // As in the "this <day>" arm, prefer the first unanchored
+          // first-person clause, then any first-person clause, before a
+          // third-person fallback, so a comparison ("..., I wore my navy suit
+          // last week, she wore a dress") cannot decide for an anchored
+          // first-person statement.
+          const mine = tail.findIndex(
+            (c) => !anchor.test(c) && firstPersonPast.test(c),
           );
+          const firstPerson =
+            mine >= 0 ? mine : tail.findIndex((c) => firstPersonPast.test(c));
+          const tailPast =
+            firstPerson >= 0
+              ? firstPerson
+              : tail.findIndex((c) => past.test(c) && !anchor.test(c));
           const lead = clausesOf(question.slice(start, before(".?!;,\n")));
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
+          // Same statement rule as `direct` in the "this <day>" arm: the
+          // unanchored clause counts only when no request cue opens the
+          // weekday clause, a clause between, or the clause itself ahead of
+          // its past verb ("suggest a top for the skirt I wore", "what about
+          // what I wore" are requests, not statements).
+          const tailDirect =
+            tailPast >= 0 &&
+            !anchor.test(tail[tailPast]) &&
+            !cued.test(stripEventShow(weekdayClause)) &&
+            !tail.slice(0, tailPast).some((c) => asked.test(stripEventShow(c))) &&
+            !tail.slice(0, tailPast + 1).some((c) => hypothetical.test(c)) &&
+            !asked.test(
+              stripEventShow(
+                tail[tailPast].slice(0, tail[tailPast].search(past)),
+              ),
+            );
           const described =
-            (tailPast >= 0 &&
-              !tail.slice(0, tailPast + 1).some((c) => hypothetical.test(c))) ||
+            tailDirect ||
             (!contrasted && verb >= 0 && !anchor.test(lead[verb]));
           isPast =
             past.test(sentence) &&
