@@ -107,6 +107,44 @@ export const hypotheticalWear = (question: string) => {
   const decided = verdicts.filter((v): v is boolean => v !== undefined);
   return hasMine ? decided.every(Boolean) : decided.some(Boolean);
 };
+// Words that look like cues but describe rather than ask: the event noun
+// "show" ("the fashion show") is not the imperative cue, and a declarative
+// introduction ("here's what I wore", "this is what I wore") is not the
+// question word ("what about what I wore"). Neutralise them before every
+// cue-derived check. The determiner stays so "for the show this Friday"
+// keeps a token between "for" and "this <day>" and cannot collapse into the
+// "for this <day>" request frame. "about" as an approximation ("at about
+// noon") is excluded in `asks` itself. Shared by requestedDay and
+// recordStatement.
+const stripNonCues = (s: string) =>
+  s
+    // The full event name folds first, so "the show and tell" cannot lose
+    // "the show" and leave "tell" behind as a cue.
+    .replace(/\bshow\s+and\s+tell\b/gi, "showandtell")
+    // A weekday-qualified or possessive event ("the Friday show", "Friday's
+    // show") is the same noun.
+    .replace(
+      /\b(fashion|(?:(?:the|a|my|our)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)['’]s|(?:the|a|my|our)(?:\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))?)\s+show\b/gi,
+      "$1",
+    )
+    .replace(/\b(here|this|that|it)(?:['’]s|\s+(?:is|was))\s+what\b/gi, "$1");
+// A request FRAMING that opens a clause: an imperative lead ("Suggest ... for
+// Friday", "please pick ..."), "I/we need|want ..." (any object: "an outfit",
+// "shoes", "help", "to wear a dress"), a question lead ("What about Friday",
+// "Which coat for Friday", "How about Friday", not "what I wore"), "any
+// ideas"/"options". A weekday may front the framing ("For Friday pick a
+// dress", "On Friday I need an outfit", "Friday I need an outfit").
+// Declarative uses of cue words are judged on the stripNonCues form. Shared
+// by requestedDay (the bare-weekday veto) and recordStatement (the Record
+// cut), so the planning day and the record text agree on what is a request.
+const bareCue =
+  /^\s*(?:(?:and|so|then|now|ok|okay|also)[,\s]+)*(?:(?:(?:for|on)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)[,\s]+)?(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|(?:(?:i|we)\s+)?(?:need|want)\b|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|how\s+about\b|(?:any\s+)?(?:ideas?|options?)\b)/i;
+// A contrast that introduces a weekday ("but Friday", "but on this Friday"),
+// and the same standing alone in its clause ("but Friday, it'll ...").
+const contrastDay =
+  /^\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
+const standaloneDay =
+  /^\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s*$/i;
 // The factual part of a Record sentence: the clauses ahead of the first
 // hypothetical opener ("I wore boots Friday, what if I wore flats tomorrow?"
 // or "I wore boots Friday but what if I wore flats tomorrow?" -> "I wore
@@ -118,15 +156,28 @@ export function recordStatement(sentence: string) {
   const clauses = clausesOf(sentence);
   const opener = clauses.findIndex((c) => hypothetical.test(c));
   const fact = opener < 0 ? sentence : clauses.slice(0, opener).join(",");
-  // A contrasted weekday followed by a contracted future (", but Friday,
-  // it'll be too cold") is a planning clause (see `contrasted` in
-  // requestedDay), not part of the fact: the record keeps the clauses ahead
-  // of it so the planning day cannot date the past wear.
-  const prior = fact.split(
-    /[,\n]\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s*[,\n][^,\n]*['’]ll\b/i,
-    1,
-  )[0];
-  if (/\bi wore\b/i.test(prior)) return prior;
+  const factClauses = opener < 0 ? clauses : clauses.slice(0, opener);
+  // Planning clauses after the fact are not part of the record either, so
+  // the planning day cannot date the past wear (app/page.tsx takes the
+  // record day from this text). Both are judged on the clausesOf model that
+  // requestedDay uses, so they agree on what is a clause:
+  // - a contrasted weekday with a contracted future (", but Friday, it'll be
+  //   too cold", "but Friday it'll be too cold", see `contrasted` in
+  //   requestedDay), unless that clause is itself a past wear ("but Friday,
+  //   I wore boots I'll never wear again" states a second day);
+  // - a request framing (`bareCue`: ", I need an outfit for Friday", ", what
+  //   about Friday?"), which requestedDay treats as the planning cue.
+  const cut = factClauses.findIndex((c, i) => {
+    if (i === 0) return false;
+    if (bareCue.test(stripNonCues(c))) return true;
+    if (!contrastDay.test(c)) return false;
+    const planning = standaloneDay.test(c) ? (factClauses[i + 1] ?? "") : c;
+    return /['’]ll\b/i.test(planning) && !firstPersonPast.test(planning);
+  });
+  if (cut > 0) {
+    const prior = factClauses.slice(0, cut).join(",");
+    if (/\bi wore\b/i.test(prior)) return prior;
+  }
   return /\bi wore\b/i.test(fact) ? fact : "";
 }
 export function requestedDay(
@@ -217,29 +268,6 @@ export function requestedDay(
     const request = new RegExp(`\\b(${asks}|i|we|you)\\b`, "i");
     const asked = new RegExp(`\\b(${asks})\\b`, "i");
     const cued = new RegExp(`\\b(${cue})\\b`, "i");
-    // Words that look like cues but describe rather than ask: the event
-    // noun "show" ("the fashion show") is not the imperative cue, and a
-    // declarative introduction ("here's what I wore", "this is what I wore")
-    // is not the question word ("what about what I wore"). Neutralise them
-    // before every cue-derived check. The determiner stays so "for the show
-    // this Friday" keeps a token between "for" and "this <day>" and cannot
-    // collapse into the "for this <day>" request frame. "about" as an
-    // approximation ("at about noon") is excluded in `asks` itself.
-    const stripNonCues = (s: string) =>
-      s
-        // The full event name folds first, so "the show and tell" cannot
-        // lose "the show" and leave "tell" behind as a cue.
-        .replace(/\bshow\s+and\s+tell\b/gi, "showandtell")
-        // A weekday-qualified or possessive event ("the Friday show",
-        // "Friday's show") is the same noun.
-        .replace(
-          /\b(fashion|(?:(?:the|a|my|our)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)['’]s|(?:the|a|my|our)(?:\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))?)\s+show\b/gi,
-          "$1",
-        )
-        .replace(
-          /\b(here|this|that|it)(?:['’]s|\s+(?:is|was))\s+what\b/gi,
-          "$1",
-        );
     // A past clause with its own time anchor describes that time, not the
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
     // "last two weeks"), not an item ("my last clean shirt"), or as the
@@ -443,18 +471,14 @@ export function requestedDay(
           // Friday, I wore jeans", "I need an outfit for Friday, like the
           // dress she wore", "What about Friday, I wore jeans all week?"):
           // the tail excludes that clause, so no other scan can see it. A
-          // Only a request FRAMING counts: an imperative lead ("Suggest ...
-          // for Friday"), "I/we need|want a|an|some|something", a question
-          // lead ("What about Friday", "Which coat for Friday", not "what I
-          // wore"), "any ideas"/"options", or "for <day> suggest". A
-          // declarative use of a cue word ("I think Friday", "Something came
-          // up Friday", "Who knew Friday", "the art show on Friday"), a
-          // subordinator anywhere in the clause ("When I got home Friday",
-          // "Then when I got home Friday", "On Friday when I got home") or
-          // the bare noun "outfit" ("Outfit Friday, I wore jeans") describes
-          // the day rather than asking about it, so none of them count here.
-          const bareCue =
-            /^\s*(?:(?:and|so|then|now|ok|okay|also)[,\s]+)*(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|(?:(?:i|we)\s+)?(?:need|want)\s+(?:an?|some|something)\b|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|(?:any\s+)?(?:ideas?|options?)\b|for\s+\w+\s+(?:suggest|recommend)\b)/i;
+          // Only a request FRAMING counts (`bareCue`, module scope, shared
+          // with recordStatement). A declarative use of a cue word ("I think
+          // Friday", "Something came up Friday", "Who knew Friday", "the art
+          // show on Friday"), a subordinator anywhere in the clause ("When I
+          // got home Friday", "Then when I got home Friday", "On Friday when
+          // I got home") or the bare noun "outfit" ("Outfit Friday, I wore
+          // jeans") describes the day rather than asking about it, so none
+          // of them count here.
           const weekdayCues = stripNonCues(weekdayClause);
           const tailDirect =
             tailPast >= 0 &&
