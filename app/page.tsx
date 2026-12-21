@@ -55,6 +55,7 @@ import {
   relevant,
   bounds,
   requestedDay,
+  hypotheticalWear,
   needsContext,
   rememberable,
   wornLookupDay,
@@ -828,7 +829,9 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         .filter((w) => w.length > 2);
       const pin = relevant(d, q)[0],
         ids = combos(d.items, pin)[0];
-      if (/\bi wore/i.test(q)) {
+      // A hypothetical "suppose/if/say I wore boots, which dress fits?" asks
+      // for a suggestion; only a real statement opens Record outfit.
+      if (/\bi wore/i.test(q) && !hypotheticalWear(q)) {
         const exact = d.items.filter((i) =>
           words.some((w) => i.name.toLowerCase().split(/\W+/).includes(w)),
         );

@@ -24,6 +24,25 @@ export function bounds(day: string) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
+// Past-tense wearing ("I wore", "I have worn", "was I wearing").
+const past =
+  /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
+// A hypothetical opener ("if/suppose/say I wore boots, which dress ...")
+// frames a question, not a statement; "if I remember correctly I wore ..."
+// qualifies the memory, not the wearing.
+const hypothetical =
+  /^\s*(?:if(?!\s+I\s+(?:remember|recall)\s+correctly\b)|suppose|say)\b/i;
+// Whether the past verb in a question is hypothetical: an opener in its own
+// clause or in any earlier clause of the same sentence ("This Friday,
+// suppose, for the show, I wore boots, which dress fits?").
+export const hypotheticalWear = (question: string) =>
+  question.split(/[.?!;]/).some((sentence) => {
+    const clauses = sentence.split(",");
+    const verb = clauses.findIndex((c) => past.test(c));
+    return (
+      verb >= 0 && clauses.slice(0, verb + 1).some((c) => hypothetical.test(c))
+    );
+  });
 export function requestedDay(
   question: string,
   now = new Date(),
@@ -89,8 +108,6 @@ export function requestedDay(
       return e < 0 ? undefined : pos + e;
     };
     const clause = question.slice(before(".?!;,"), after(/[.?!;,]/));
-    const past =
-      /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
     // Words that open a new request rather than continue an item list or a
     // plain statement. A bare "for" is a purpose ("for work", "for this
@@ -107,9 +124,11 @@ export function requestedDay(
     const asked = new RegExp(`\\b(${asks})\\b`, "i");
     const cued = new RegExp(`\\b(${cue})\\b`, "i");
     // The event noun "show" ("the fashion show") is not the imperative cue;
-    // strip it before every cue-derived check.
+    // neutralise it before every cue-derived check. The determiner stays so
+    // "for the show this Friday" keeps a token between "for" and "this
+    // <day>" and cannot collapse into the "for this <day>" request frame.
     const stripEventShow = (s: string) =>
-      s.replace(/\b(?:fashion|the|a|my|our)\s+show\b/gi, "");
+      s.replace(/\b(fashion|the|a|my|our)\s+show\b/gi, "$1");
     // A past clause with its own time anchor describes that time, not the
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
     // "last two weeks"), not an item ("my last clean shirt").
@@ -124,12 +143,16 @@ export function requestedDay(
         const end = after(/[.?!;]/);
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
+          // A hypothetical opener at or ahead of the past verb ("Suppose I
+          // wore boots, jacket this Friday?", "Suppose, for the show, I wore
+          // ...") makes the list a question, not a statement.
           const lead = question.slice(start, before(".?!;,")).split(",");
           let verb = lead.length - 1;
           while (verb >= 0 && !past.test(lead[verb])) verb--;
           const listed =
             verb >= 0 &&
             !anchor.test(lead[verb]) &&
+            !lead.slice(0, verb + 1).some((c) => hypothetical.test(c)) &&
             !lead
               .slice(verb + 1)
               .some((c) => request.test(stripEventShow(c))) &&
@@ -137,10 +160,11 @@ export function requestedDay(
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
           // or ahead of the past verb itself ("I wore my new outfit" is a
-          // statement; "what about what I wore" is not). A hypothetical
-          // opener ("if/suppose/say I wore boots which dress ...") is not a
-          // statement, but "if I remember correctly I wore ..." qualifies the
-          // memory, not the wearing.
+          // statement; "what about what I wore" is not), and no hypothetical
+          // opener anywhere from the sentence start through the past clause
+          // ("This Friday, suppose, for the show, I wore boots, which dress
+          // ..."; "Suppose this Friday, I wore ..."). "If I remember
+          // correctly I wore ..." qualifies the memory, not the wearing.
           const tail = question.slice(pos, end).split(",").slice(1);
           const told = tail.findIndex((c) => past.test(c));
           const direct =
@@ -148,9 +172,11 @@ export function requestedDay(
             !cued.test(stripEventShow(clause)) &&
             !anchor.test(tail[told]) &&
             !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&
-            !/^\s*(?:if(?!\s+I\s+(?:remember|recall)\s+correctly\b)|suppose|say)\b/i.test(
-              tail[told],
-            ) &&
+            !question
+              .slice(start, pos)
+              .split(",")
+              .concat(tail.slice(0, told + 1))
+              .some((c) => hypothetical.test(c)) &&
             !asked.test(
               stripEventShow(tail[told].slice(0, tail[told].search(past))),
             );
