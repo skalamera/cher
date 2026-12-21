@@ -65,7 +65,11 @@ export function requestedDay(
   } else {
     // Judge tense in the clause that holds the weekday; a clause with no verb
     // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its
-    // sentence, unless "this <day>" already points forward.
+    // sentence. "this <day>" points forward on its own, so a past verb in an
+    // EARLIER clause only reaches it through a bare item list ("I wore jeans,
+    // boots and a sweater this Friday"), never a new request ("I wore jeans
+    // last week, suggest a different outfit for this Friday"); a past clause
+    // after it always counts ("This Friday, I wore jeans").
     const pos = named.index!;
     // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
     const before = (stops: string) => {
@@ -81,10 +85,18 @@ export function requestedDay(
     const past =
       /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
+    // Words that open a new request rather than continue an item list.
+    const request =
+      /\b(what|which|how|when|where|who|why|i|we|you|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything|for|about)\b/i;
     if (!modal.test(clause)) {
       let isPast = past.test(clause);
-      if (!isPast && modifier !== "this" && question.includes(",")) {
-        const sentence = question.slice(before(".?!;"), after(/[.?!;]/));
+      if (!isPast && question.includes(",")) {
+        const from =
+          modifier === "this" &&
+          request.test(question.slice(before(".?!;,"), pos))
+            ? pos
+            : before(".?!;");
+        const sentence = question.slice(from, after(/[.?!;]/));
         isPast = past.test(sentence) && !modal.test(sentence);
       }
       if (isPast && offset) offset -= 7;
