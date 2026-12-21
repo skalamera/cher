@@ -106,6 +106,10 @@ export function requestedDay(
     const request = new RegExp(`\\b(${asks}|i|we|you)\\b`, "i");
     const asked = new RegExp(`\\b(${asks})\\b`, "i");
     const cued = new RegExp(`\\b(${cue})\\b`, "i");
+    // The event noun "show" ("the fashion show") is not the imperative cue;
+    // strip it before every cue-derived check.
+    const stripEventShow = (s: string) =>
+      s.replace(/\b(?:fashion|the|a|my|our)\s+show\b/gi, "");
     // A past clause with its own time anchor describes that time, not the
     // weekday; "last"/"previous" anchor only with a time noun ("last week",
     // "last two weeks"), not an item ("my last clean shirt").
@@ -126,26 +130,30 @@ export function requestedDay(
           const listed =
             verb >= 0 &&
             !anchor.test(lead[verb]) &&
-            !lead.slice(verb + 1).some((c) => request.test(c)) &&
-            !request.test(clause);
+            !lead
+              .slice(verb + 1)
+              .some((c) => request.test(stripEventShow(c))) &&
+            !request.test(stripEventShow(clause));
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
           // or ahead of the past verb itself ("I wore my new outfit" is a
-          // statement; "what about what I wore" is not). A conditional
-          // opener ("if I wore boots which dress ...") is a hypothetical,
-          // not a statement, and the event noun "show" ("the fashion show")
-          // is not the imperative cue.
+          // statement; "what about what I wore" is not). A hypothetical
+          // opener ("if/suppose/say I wore boots which dress ...") is not a
+          // statement, but "if I remember correctly I wore ..." qualifies the
+          // memory, not the wearing.
           const tail = question.slice(pos, end).split(",").slice(1);
           const told = tail.findIndex((c) => past.test(c));
           const direct =
             told >= 0 &&
-            !cued.test(
-              clause.replace(/\b(?:fashion|the|a|my|our)\s+show\b/gi, ""),
-            ) &&
+            !cued.test(stripEventShow(clause)) &&
             !anchor.test(tail[told]) &&
-            !tail.slice(0, told).some((c) => asked.test(c)) &&
-            !/^\s*if\b/i.test(tail[told]) &&
-            !asked.test(tail[told].slice(0, tail[told].search(past)));
+            !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&
+            !/^\s*(?:if(?!\s+I\s+(?:remember|recall)\s+correctly\b)|suppose|say)\b/i.test(
+              tail[told],
+            ) &&
+            !asked.test(
+              stripEventShow(tail[told].slice(0, tail[told].search(past))),
+            );
           isPast =
             (listed || direct) &&
             !modal.test(question.slice(listed ? start : pos, end));
