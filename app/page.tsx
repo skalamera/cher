@@ -823,7 +823,15 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         answer(q, "Add your first piece in Closet to get started.");
         return;
       }
-      const words = q
+      // Record inputs track only the first-person "I wore" sentences, so a
+      // hypothetical "what if she wore flats tomorrow?" ahead of "I wore
+      // boots Friday." cannot leak its date or items into the record.
+      const statements = q
+        .split(/[.?!;]/)
+        .filter((sentence) => /\bi wore\b/i.test(sentence))
+        .join(". ");
+      const recordText = statements || q;
+      const words = recordText
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length > 2);
@@ -835,7 +843,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
         const exact = d.items.filter((i) =>
           words.some((w) => i.name.toLowerCase().split(/\W+/).includes(w)),
         );
-        log(exact.length ? exact.map((i) => i.id) : [], dayQ);
+        log(exact.length ? exact.map((i) => i.id) : [], requestedDay(recordText));
         return;
       }
 

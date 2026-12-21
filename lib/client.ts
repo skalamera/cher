@@ -195,7 +195,14 @@ export function requestedDay(
           // ..."; "Suppose this Friday, I wore ..."). "If I remember
           // correctly I wore ..." qualifies the memory, not the wearing.
           const tail = question.slice(pos, end).split(",").slice(1);
-          const mine = tail.findIndex((c) => /\bi wore\b/i.test(c));
+          // Prefer the first supported first-person past form ("I wore",
+          // "I was wearing", "I have worn") before the third-person fallback,
+          // so a later comparison clause cannot override a direct statement.
+          const mine = tail.findIndex((c) =>
+            /\bi(?: wore| was wearing|(?: have| had|['’][vd]e?)\s+(?:(?:already|just|previously|also|actually)\s+)?worn)\b/i.test(
+              c,
+            ),
+          );
           const told =
             mine >= 0 ? mine : tail.findIndex((c) => past.test(c));
           const direct =
