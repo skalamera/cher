@@ -39,15 +39,21 @@ const hypothetical =
 // located by the caller's first-person trigger ("I wore"), so a third-person
 // "she wore" ahead of it cannot hide the opener; other past forms fall back
 // to the first past clause.
-export const hypotheticalWear = (question: string) =>
-  question.split(/[.?!;]/).some((sentence) => {
+export const hypotheticalWear = (question: string) => {
+  // When the message states "I wore" anywhere, only sentences holding that
+  // trigger may count: a third-person "what if she wore" elsewhere must not
+  // suppress an explicit record request.
+  const hasMine = /\bi wore\b/i.test(question);
+  return question.split(/[.?!;]/).some((sentence) => {
     const clauses = sentence.split(",");
     const mine = clauses.findIndex((c) => /\bi wore\b/i.test(c));
+    if (hasMine && mine < 0) return false;
     const verb = mine >= 0 ? mine : clauses.findIndex((c) => past.test(c));
     return (
       verb >= 0 && clauses.slice(0, verb + 1).some((c) => hypothetical.test(c))
     );
   });
+};
 export function requestedDay(
   question: string,
   now = new Date(),
@@ -149,8 +155,17 @@ export function requestedDay(
       const start = before(".?!;");
       const end = after(/[.?!;]/);
       const sentence = question.slice(start, end);
-      let isPast = past.test(clause) && !hypotheticalWear(sentence);
-      if (!isPast && question.includes(",")) {
+      // The hypothetical test is scoped to the clauses from the sentence
+      // start through the weekday clause; a past weekday clause that is
+      // hypothetical never falls through into the multi-clause branches.
+      const clausePast = past.test(clause);
+      let isPast =
+        clausePast &&
+        !question
+          .slice(start, after(/[.?!;,]/))
+          .split(",")
+          .some((c) => hypothetical.test(c));
+      if (!clausePast && question.includes(",")) {
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
           // A hypothetical opener at or ahead of the past verb ("Suppose I
@@ -161,6 +176,10 @@ export function requestedDay(
           while (verb >= 0 && !past.test(lead[verb])) verb--;
           const listed =
             verb >= 0 &&
+            !(
+              /\bi wore\b/i.test(question.slice(pos, end)) &&
+              hypotheticalWear(sentence)
+            ) &&
             !anchor.test(lead[verb]) &&
             !lead.slice(0, verb + 1).some((c) => hypothetical.test(c)) &&
             !lead
@@ -176,7 +195,9 @@ export function requestedDay(
           // ..."; "Suppose this Friday, I wore ..."). "If I remember
           // correctly I wore ..." qualifies the memory, not the wearing.
           const tail = question.slice(pos, end).split(",").slice(1);
-          const told = tail.findIndex((c) => past.test(c));
+          const mine = tail.findIndex((c) => /\bi wore\b/i.test(c));
+          const told =
+            mine >= 0 ? mine : tail.findIndex((c) => past.test(c));
           const direct =
             told >= 0 &&
             !cued.test(stripEventShow(clause)) &&
