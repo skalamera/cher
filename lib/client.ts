@@ -250,7 +250,10 @@ export function requestedDay(
         (clausesOf(question.slice(pos, after(clauseStop)))[0] ?? "");
       const clausePast = past.test(weekdayClause);
       let isPast = clausePast && !openedBefore() && !hypotheticalWear(sentence);
-      if (!clausePast && question.includes(",")) {
+      // The multi-clause branches use the same clausesOf boundary as the
+      // tense test, so a newline splits a clause here too ("Friday\nI wore
+      // boots"): gate on either separator, not the comma alone.
+      if (!clausePast && /[,\n]/.test(question)) {
         if (modifier === "this") {
           // Earlier clauses (clausesOf, so a conjunction or dash lead splits
           // too); the weekday's clause is excluded. A hypothetical opener at
@@ -272,7 +275,7 @@ export function requestedDay(
             !lead
               .slice(verb + 1)
               .some((c) => request.test(stripEventShow(c))) &&
-            !request.test(stripEventShow(clause));
+            !request.test(stripEventShow(weekdayClause));
           // Later clauses: the first past clause must be a direct statement,
           // with no request opening in the weekday clause, in a clause between,
           // or ahead of the past verb itself ("I wore my new outfit" is a
@@ -303,7 +306,7 @@ export function requestedDay(
           const direct =
             told >= 0 &&
             !hypotheticalWear(sentence) &&
-            !cued.test(stripEventShow(clause)) &&
+            !cued.test(stripEventShow(weekdayClause)) &&
             !anchor.test(tail[told]) &&
             !tail.slice(0, told).some((c) => asked.test(stripEventShow(c))) &&
             !openedBefore() &&
