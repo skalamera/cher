@@ -54,6 +54,7 @@ import {
   lookup,
   relevant,
   bounds,
+  requestedDay,
 } from "../lib/client";
 import { profileReply } from "../lib/profile";
 import { Weather } from "./weather";
@@ -754,10 +755,7 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
     if (!q || busy) return;
     setText("");
     setShowMenu(false);
-    const ago = q.match(/(\d+) days? ago/i);
-    let dayQ =
-      q.match(/\d{4}-\d\d-\d\d/)?.[0] ||
-      date(ago ? -Number(ago[1]) : /yesterday/i.test(q) ? -1 : 0);
+    let dayQ = requestedDay(q);
     if (/what (did i wear|was i wearing)/i.test(q)) {
       const named = q.match(
         /sunday|monday|tuesday|wednesday|thursday|friday|saturday/i,
@@ -862,9 +860,12 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
       return;
     }
     run("Cher is thinking…", async () => {
-      const ctx = /weather|wear to|today|tomorrow|meeting|event/i.test(q)
-        ? await context(d, /tomorrow/i.test(q) ? date(1) : dayQ, demo)
-        : { weather: "", events: [] };
+      const ctx =
+        /weather|wear|outfit|meeting|event|\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
+          q,
+        )
+          ? await context(d, dayQ, demo)
+          : { weather: "", events: [] };
       const r = await style(
         d,
         q,
@@ -1829,7 +1830,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                     }}
                     aria-expanded={variantOpen}
                   >
-                    <Copy /> {variantOpen ? "Close color options" : "Duplicate in another color"}
+                    <Copy />{" "}
+                    {variantOpen
+                      ? "Close color options"
+                      : "Duplicate in another color"}
                   </button>
                   {variantOpen && (
                     <div className="color-variant">
@@ -1845,12 +1849,25 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                         onChange={(e) => setVariantColor(e.target.value)}
                         placeholder="e.g. forest green"
                       />
-                      <div className="color-swatches" aria-label="Suggested colors">
-                        {["Black", "White", "Navy", "Red", "Forest green", "Camel", "Pink"].map((color) => (
+                      <div
+                        className="color-swatches"
+                        aria-label="Suggested colors"
+                      >
+                        {[
+                          "Black",
+                          "White",
+                          "Navy",
+                          "Red",
+                          "Forest green",
+                          "Camel",
+                          "Pink",
+                        ].map((color) => (
                           <button
                             key={color}
                             type="button"
-                            aria-pressed={variantColor.toLowerCase() === color.toLowerCase()}
+                            aria-pressed={
+                              variantColor.toLowerCase() === color.toLowerCase()
+                            }
                             onClick={() => setVariantColor(color)}
                           >
                             {color}
@@ -1872,7 +1889,10 @@ function Closet({ s: initialSession, start }: { s: Session; start: Data }) {
                       <button
                         className="primary"
                         disabled={
-                          !variantColor.trim() || !!busy || !imageProvider || demo
+                          !variantColor.trim() ||
+                          !!busy ||
+                          !imageProvider ||
+                          demo
                         }
                         onClick={createColorVariant}
                       >

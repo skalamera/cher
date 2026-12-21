@@ -1,4 +1,4 @@
-import { at, type Data, type Item } from "./model";
+import { at, date, type Data, type Item } from "./model";
 import { small } from "../app/capture";
 export async function api(path: string, body?: unknown) {
   const r = await fetch(
@@ -23,6 +23,43 @@ export function bounds(day: string) {
   const end = new Date(start);
   end.setDate(end.getDate() + 1);
   return { start, end };
+}
+export function requestedDay(question: string, now = new Date()) {
+  const explicit = question.match(/\b\d{4}-\d\d-\d\d\b/)?.[0];
+  if (explicit) return explicit;
+  const ago = question.match(/(\d+) days? ago/i);
+  if (ago || /\byesterday\b/i.test(question))
+    return date(ago ? -Number(ago[1]) : -1, now);
+  if (/\btomorrow\b/i.test(question)) return date(1, now);
+  const weekdays = [
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+  ];
+  const named = question.match(
+    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
+  )?.[0];
+  if (!named) return date(0, now);
+  const target = weekdays.indexOf(named.toLowerCase());
+  let offset = (target - now.getDay() + 7) % 7;
+  if (
+    /\b(last|previous)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
+      question,
+    )
+  )
+    offset = offset ? offset - 7 : -7;
+  else if (
+    /\bnext\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(
+      question,
+    ) &&
+    offset === 0
+  )
+    offset = 7;
+  return date(offset, now);
 }
 export async function deviceCity(position?: GeolocationPosition) {
   if (typeof navigator === "undefined" || !navigator.geolocation) return "";
@@ -135,7 +172,7 @@ export async function context(d: Data, day: string, demo: boolean) {
       )?.[0];
       if (kind || hint)
         events.push(
-          [kind, ev.time ? new Date(ev.time).getHours() + "h" : "", hint]
+          [ev.title, ev.time ? new Date(ev.time).getHours() + "h" : "", hint]
             .filter(Boolean)
             .join(" "),
         );
