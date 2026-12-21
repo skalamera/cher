@@ -74,7 +74,8 @@ export function requestedDay(
     // "I wore jeans, suggest a shirt, pants and shoes to wear this Friday" or
     // "I wore jeans, this Friday I need an outfit"); a LATER one counts as a
     // direct statement ("This Friday for work, I wore jeans", not "This
-    // Friday, suggest ... what I wore"). Purpose phrases ("for work", "my last
+    // Friday, suggest ... what I wore" or "Suggest an outfit for this Friday,
+    // I wore jeans"). Purpose phrases ("for work", "for this event", "my last
     // clean shirt") are neither requests nor anchors.
     const pos = named.index!;
     // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
@@ -92,19 +93,24 @@ export function requestedDay(
       /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
     // Words that open a new request rather than continue an item list or a
-    // plain statement. A bare "for" is a purpose ("for work"); only "for this
-    // <day>" frames a request. Subject pronouns mark a new clause after a list
-    // ("..., this Friday I need an outfit") but also open any past statement
-    // ("This Friday, I wore jeans"), so they count only before the weekday.
-    const asks =
-      "what|which|how|when|where|who|why|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything|for(?=\\s+this\\s+)|about";
+    // plain statement. A bare "for" is a purpose ("for work", "for this
+    // event"); only "for this <day>" frames a request, and the weekday clause
+    // itself is a request only through a cue word ("Suggest ... for this
+    // Friday"), never through that preposition ("For this Friday, I wore
+    // jeans"). Subject pronouns mark a new clause after a list ("..., this
+    // Friday I need an outfit") but also open any past statement ("This
+    // Friday, I wore jeans"), so they count only before the weekday.
+    const cue =
+      "what|which|how|when|where|who|why|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything";
+    const asks = `${cue}|for(?=\\s+this\\s+(?:${weekdays.join("|")})\\b)|about`;
     const request = new RegExp(`\\b(${asks}|i|we|you)\\b`, "i");
     const asked = new RegExp(`\\b(${asks})\\b`, "i");
+    const cued = new RegExp(`\\b(${cue})\\b`, "i");
     // A past clause with its own time anchor describes that time, not the
-    // weekday; "last"/"previous" anchor only with a time noun ("last week"),
-    // not an item ("my last clean shirt").
+    // weekday; "last"/"previous" anchor only with a time noun ("last week",
+    // "last two weeks"), not an item ("my last clean shirt").
     const anchor = new RegExp(
-      `\\b((?:last|previous)\\s+(?:night|week|weekend|month|year|season|time|${weekdays.join("|")})|yesterday|ago|this morning|earlier)\\b`,
+      `\\b((?:last|previous)\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several)\\s+(?:days|nights|weeks|weekends|months|years|seasons)|night|week|weekend|month|year|season|time|${weekdays.join("|")})|yesterday|ago|this morning|earlier)\\b`,
       "i",
     );
     if (!modal.test(clause)) {
@@ -122,13 +128,18 @@ export function requestedDay(
             !anchor.test(lead[verb]) &&
             !lead.slice(verb + 1).some((c) => request.test(c)) &&
             !request.test(clause);
-          // Later clauses: the first past clause must be a direct statement.
+          // Later clauses: the first past clause must be a direct statement,
+          // with no request opening in the weekday clause, in a clause between,
+          // or ahead of the past verb itself ("I wore my new outfit" is a
+          // statement; "what about what I wore" is not).
           const tail = question.slice(pos, end).split(",").slice(1);
           const told = tail.findIndex((c) => past.test(c));
           const direct =
             told >= 0 &&
+            !cued.test(clause) &&
             !anchor.test(tail[told]) &&
-            !tail.slice(0, told + 1).some((c) => asked.test(c));
+            !tail.slice(0, told).some((c) => asked.test(c)) &&
+            !asked.test(tail[told].slice(0, tail[told].search(past)));
           isPast =
             (listed || direct) &&
             !modal.test(question.slice(listed ? start : pos, end));
