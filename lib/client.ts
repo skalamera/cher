@@ -65,15 +65,17 @@ export function requestedDay(
   } else {
     // Judge tense in the clause that holds the weekday; a clause with no verb
     // cue ("On Friday, I wore...", "jeans, boots on Friday") defers to its
-    // sentence. "this <day>" points forward on its own: a clause that reads as
-    // a request never consults the sentence ("I wore jeans last week, this
-    // Friday I need an outfit", "For this Friday, suggest ... what I wore");
-    // otherwise a past clause after it counts ("This Friday, I wore jeans") and
-    // an EARLIER one only through a bare item list ("I wore jeans, boots and a
-    // sweater this Friday"), i.e. when it carries no time anchor of its own
-    // ("I wore jeans last week, interview this Friday") and no request clause
-    // sits between it and the weekday ("I wore jeans, suggest a shirt, pants
-    // and shoes to wear this Friday").
+    // sentence. "this <day>" points forward on its own, so a past verb in
+    // another clause reaches it only when that clause describes the weekday:
+    // it carries no time anchor of its own ("I wore jeans last week, interview
+    // this Friday", "Interview this Friday, I wore jeans last week") and no
+    // request opens between the two. An EARLIER clause counts only through a
+    // bare item list ("I wore jeans, boots and a sweater this Friday", not
+    // "I wore jeans, suggest a shirt, pants and shoes to wear this Friday" or
+    // "I wore jeans, this Friday I need an outfit"); a LATER one counts as a
+    // direct statement ("This Friday for work, I wore jeans", not "This
+    // Friday, suggest ... what I wore"). Purpose phrases ("for work", "my last
+    // clean shirt") are neither requests nor anchors.
     const pos = named.index!;
     // Linear boundary walks: a `[^...]*$` search would rescan the prefix per index.
     const before = (stops: string) => {
@@ -89,20 +91,27 @@ export function requestedDay(
     const past =
       /\b(wore|(?:have|has|had|['’]ve|['’]d|was|were)\s+(?:(?:already|just|previously|also|actually)\s+)?worn|was (?:i )?wearing|did i wear)\b/i;
     const modal = /\b(should|will|shall|going to|plan|can|could|may)\b/i;
-    // Words that open a new request rather than continue an item list.
-    const request =
-      /\b(what|which|how|when|where|who|why|i|we|you|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything|for|about)\b/i;
-    // A past clause with its own time anchor describes that time, not the weekday.
-    const anchor = /\b(last|previous|yesterday|ago|this morning|earlier)\b/i;
+    // Words that open a new request rather than continue an item list or a
+    // plain statement. A bare "for" is a purpose ("for work"); only "for this
+    // <day>" frames a request. Subject pronouns mark a new clause after a list
+    // ("..., this Friday I need an outfit") but also open any past statement
+    // ("This Friday, I wore jeans"), so they count only before the weekday.
+    const asks =
+      "what|which|how|when|where|who|why|let|suggest|recommend|pick|choose|find|give|show|help|tell|need|want|think|idea|ideas|option|options|outfit|something|anything|for(?=\\s+this\\s+)|about";
+    const request = new RegExp(`\\b(${asks}|i|we|you)\\b`, "i");
+    const asked = new RegExp(`\\b(${asks})\\b`, "i");
+    // A past clause with its own time anchor describes that time, not the
+    // weekday; "last"/"previous" anchor only with a time noun ("last week"),
+    // not an item ("my last clean shirt").
+    const anchor = new RegExp(
+      `\\b((?:last|previous)\\s+(?:night|week|weekend|month|year|season|time|${weekdays.join("|")})|yesterday|ago|this morning|earlier)\\b`,
+      "i",
+    );
     if (!modal.test(clause)) {
       let isPast = past.test(clause);
-      if (
-        !isPast &&
-        question.includes(",") &&
-        !(modifier === "this" && request.test(clause))
-      ) {
+      if (!isPast && question.includes(",")) {
         const start = before(".?!;");
-        let from = start;
+        const end = after(/[.?!;]/);
         if (modifier === "this") {
           // Earlier clauses, split at commas; the weekday's clause is excluded.
           const lead = question.slice(start, before(".?!;,")).split(",");
@@ -111,11 +120,22 @@ export function requestedDay(
           const listed =
             verb >= 0 &&
             !anchor.test(lead[verb]) &&
-            !lead.slice(verb + 1).some((c) => request.test(c));
-          if (!listed) from = pos;
+            !lead.slice(verb + 1).some((c) => request.test(c)) &&
+            !request.test(clause);
+          // Later clauses: the first past clause must be a direct statement.
+          const tail = question.slice(pos, end).split(",").slice(1);
+          const told = tail.findIndex((c) => past.test(c));
+          const direct =
+            told >= 0 &&
+            !anchor.test(tail[told]) &&
+            !tail.slice(0, told + 1).some((c) => asked.test(c));
+          isPast =
+            (listed || direct) &&
+            !modal.test(question.slice(listed ? start : pos, end));
+        } else {
+          const sentence = question.slice(start, end);
+          isPast = past.test(sentence) && !modal.test(sentence);
         }
-        const sentence = question.slice(from, after(/[.?!;]/));
-        isPast = past.test(sentence) && !modal.test(sentence);
       }
       if (isPast && offset) offset -= 7;
     }
