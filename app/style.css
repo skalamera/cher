@@ -1016,6 +1016,7 @@ main {
 }
 .editor canvas {
   display: block;
+  width: min(calc(var(--zoom) * 100%), calc(var(--zoom) * var(--editor-height) * var(--ratio, 1)));
   cursor: crosshair;
 }
 .check {

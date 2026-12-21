@@ -323,7 +323,7 @@ export function Sprint({
     active = useRef(false),
     checkpoint = useRef<HTMLCanvasElement | null>(null),
     pointers = useRef(new Map<number, { x: number; y: number }>()),
-    panning = useRef(false),
+    pinch = useRef<{ distance: number; zoom: number; u: number; v: number } | null>(null),
     r = batch[index];
   const persist = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
@@ -583,7 +583,8 @@ export function Sprint({
     src = r?.item.pics[view];
   useEffect(() => {
     pointers.current.clear();
-    active.current = panning.current = false;
+    active.current = false;
+    pinch.current = null;
     checkpoint.current = null;
     if (!r || !src) return;
     let valid = true;
@@ -611,13 +612,30 @@ export function Sprint({
     };
   }, [r?.item.id, view, r?.raw]);
   type EditorEvent = React.PointerEvent<HTMLDivElement>;
+  function fingerPair() {
+    const [a, b] = pointers.current.values();
+    return {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    };
+  }
   function startGesture(e: EditorEvent) {
     const el = c.current;
     if (!el || !raw.current || !checkpoint.current || e.button !== 0) return;
+    if (pointers.current.size >= 2) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size > 1) {
-      panning.current = true;
+      const pair = fingerPair();
+      const rect = el.getBoundingClientRect();
+      // Keep the same point on the photo under the moving midpoint.
+      pinch.current = {
+        distance: pair.distance,
+        zoom,
+        u: (pair.x - rect.left) / rect.width,
+        v: (pair.y - rect.top) / rect.height,
+      };
       // The first finger may have started a stroke before the second landed.
       if (active.current) {
         active.current = false;
@@ -634,19 +652,26 @@ export function Sprint({
     const points = pointers.current;
     const point = points.get(e.pointerId);
     if (!point) return;
-    if (panning.current && points.size >= 2) {
-      // Each pointer contributes its share of the midpoint movement.
-      e.currentTarget.scrollBy(
-        (point.x - e.clientX) / points.size,
-        (point.y - e.clientY) / points.size,
-      );
-    } else if (!panning.current) paint(e);
     point.x = e.clientX;
     point.y = e.clientY;
+    const start = pinch.current;
+    if (!start) return paint(e);
+    const el = c.current;
+    if (!el || points.size !== 2) return;
+    const pair = fingerPair();
+    const scale = Math.min(4, Math.max(1, start.zoom * pair.distance / start.distance));
+    // Apply the scale before measuring, even when React batches pointer events.
+    el.style.setProperty("--zoom", String(scale));
+    setZoom(scale);
+    const rect = el.getBoundingClientRect();
+    e.currentTarget.scrollBy(
+      rect.left + start.u * rect.width - pair.x,
+      rect.top + start.v * rect.height - pair.y,
+    );
   }
   function endGesture(e: EditorEvent) {
     if (!pointers.current.delete(e.pointerId) || pointers.current.size) return;
-    panning.current = false;
+    pinch.current = null;
     if (active.current) {
       undo.current = [...undo.current.slice(-3), src];
       commit();
@@ -858,12 +883,10 @@ export function Sprint({
               >
                 <canvas
                   ref={c}
-                  style={{
-                    width: `min(${zoom * 100}%, calc(${zoom} * var(--editor-height) * var(--ratio, 1)))`,
-                  }}
+                  style={{ "--zoom": zoom } as React.CSSProperties}
                 />
               </div>
-              {zoom > 1 && <small>Drag with two fingers to pan. Use one finger to brush.</small>}
+              <small>Pinch to zoom, drag with two fingers to pan, or brush with one finger.</small>
               <div className="row">
                 {["restore", "erase"].map((s) => (
                   <button
@@ -914,12 +937,12 @@ export function Sprint({
                 </select>
               </div>
               <label>
-                Zoom
+                Zoom <span aria-hidden="true">{zoom.toFixed(1)}×</span>
                 <input
                   type="range"
                   min="1"
                   max="4"
-                  step=".25"
+                  step=".01"
                   value={zoom}
                   onChange={(e) => setZoom(+e.target.value)}
                 />
