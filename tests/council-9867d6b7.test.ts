@@ -59,12 +59,16 @@ test("CRIT-127: an unpunctuated prefix does not make the weekday parse quadratic
   ).join("\n");
   const q = list + ". What did I wear Friday?";
   assert.equal(requestedDay(q, MON), "2026-12-18");
-  const t0 = performance.now();
-  for (let i = 0; i < 5; i++) {
-    requestedDay(q, MON);
-    wornLookupDay(q, MON);
+  // Fastest of three batches so a busy machine cannot trip the bound.
+  let ms = Infinity;
+  for (let b = 0; b < 3; b++) {
+    const t0 = performance.now();
+    for (let i = 0; i < 5; i++) {
+      requestedDay(q, MON);
+      wornLookupDay(q, MON);
+    }
+    ms = Math.min(ms, performance.now() - t0);
   }
-  const ms = performance.now() - t0;
   // Both send() parses, five times over: linear scans finish in well under a
   // frame; the quadratic rescan took seconds for this input.
   assert.ok(ms < 250, `10 parses of a 64k-char input took ${ms.toFixed(1)} ms`);
