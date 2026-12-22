@@ -132,13 +132,22 @@ const stripNonCues = (s: string) =>
 // Friday", "please pick ..."), "I/we need|want ..." (any object: "an outfit",
 // "shoes", "help", "to wear a dress"), a question lead ("What about Friday",
 // "Which coat for Friday", "How about Friday", not "what I wore"), "any
-// ideas"/"options". A weekday may front the framing ("For Friday pick a
-// dress", "On Friday I need an outfit", "Friday I need an outfit").
+// ideas"/"options", or a purpose ahead of the imperative ("For work suggest
+// an outfit for Friday"). A weekday, with or without a modifier, may front
+// the framing ("For Friday pick a dress", "On Friday I need an outfit",
+// "Friday I need an outfit", "this Friday I need an outfit"), and a contrast
+// may lead it ("but what about Friday?"). "I need/want to say|mention|
+// remember ..." reports rather than asks, so it is not a framing.
 // Declarative uses of cue words are judged on the stripNonCues form. Shared
 // by requestedDay (the bare-weekday veto) and recordStatement (the Record
 // cut), so the planning day and the record text agree on what is a request.
 const bareCue =
-  /^\s*(?:(?:and|so|then|now|ok|okay|also)[,\s]+)*(?:(?:(?:for|on)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)[,\s]+)?(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|(?:(?:i|we)\s+)?(?:need|want)\b|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|how\s+about\b|(?:any\s+)?(?:ideas?|options?)\b)/i;
+  /^\s*(?:(?:and|but|so|then|now|ok|okay|also)[,\s]+)*(?:(?:(?:for|on)\s+)?(?:(?:this|next|coming|upcoming)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)[,\s]+)?(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|for\s+\w+\s+(?:suggest|recommend)\b|(?:(?:i|we)\s+)?(?:need|want)\b(?!\s+to\s+(?:say|mention|remember|note|add|tell\s+you|vent)\b)|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|how\s+about\b|(?:any\s+)?(?:ideas?|options?)\b)/i;
+// A full or contracted future modal in a planning clause ("but Friday it
+// will be too cold", "but Friday, it'll rain"); the same set as `modal` in
+// requestedDay plus the contraction.
+const planningModal =
+  /(?:['’]ll|\b(?:should|will|shall|going to|plan|can|could|may))\b/i;
 // A contrast that introduces a weekday ("but Friday", "but on this Friday"),
 // and the same standing alone in its clause ("but Friday, it'll ...").
 const contrastDay =
@@ -161,22 +170,48 @@ export function recordStatement(sentence: string) {
   // the planning day cannot date the past wear (app/page.tsx takes the
   // record day from this text). Both are judged on the clausesOf model that
   // requestedDay uses, so they agree on what is a clause:
-  // - a contrasted weekday with a contracted future (", but Friday, it'll be
-  //   too cold", "but Friday it'll be too cold", see `contrasted` in
-  //   requestedDay), unless that clause is itself a past wear ("but Friday,
-  //   I wore boots I'll never wear again" states a second day);
+  // - a contrasted weekday with a future modal (", but Friday, it'll be too
+  //   cold", "but Friday it will be too cold", see `contrasted` and `modal`
+  //   in requestedDay) or a request after the standalone weekday (", but
+  //   Friday, I need shoes"), unless that clause is itself a past wear ahead
+  //   of the modal ("but Friday, I wore boots I'll never wear again" states
+  //   a second day; "but Friday, I'll wear the boots I wore yesterday" plans);
   // - a request framing (`bareCue`: ", I need an outfit for Friday", ", what
-  //   about Friday?"), which requestedDay treats as the planning cue.
-  const cut = factClauses.findIndex((c, i) => {
+  //   about Friday?"), which requestedDay treats as the planning cue. A
+  //   declarative relative clause ("which I paired with boots") continues
+  //   the fact.
+  // A cut must not lose the wear's own date: an interjection or relative
+  // clause that bareCue reads as a framing ("which were comfy", "let me
+  // think") names no day of its own, so when the fact is dated to a past
+  // day that the clauses ahead of the cut would not keep, that clause is
+  // part of the fact and the scan moves on to a later cut.
+  const now = new Date();
+  const factDay = requestedDay(fact, now);
+  const dayWord =
+    /\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|yesterday|today|tomorrow|ago)\b|\b\d{4}-\d\d-\d\d\b/i;
+  const planningCut = (c: string, i: number) => {
     if (i === 0) return false;
+    if (/^\s*which\s+(?:i|we)\s+(?:paired|matched|styled)\b/i.test(c))
+      return false;
     if (bareCue.test(stripNonCues(c))) return true;
     if (!contrastDay.test(c)) return false;
     const planning = standaloneDay.test(c) ? (factClauses[i + 1] ?? "") : c;
-    return /['’]ll\b/i.test(planning) && !firstPersonPast.test(planning);
-  });
-  if (cut > 0) {
+    if (standaloneDay.test(c) && bareCue.test(stripNonCues(planning)))
+      return true;
+    const future = planning.search(planningModal);
+    return future >= 0 && !firstPersonPast.test(planning.slice(0, future));
+  };
+  for (let cut = 1; cut < factClauses.length; cut++) {
+    if (!planningCut(factClauses[cut], cut)) continue;
     const prior = factClauses.slice(0, cut).join(",");
-    if (/\bi wore\b/i.test(prior)) return prior;
+    if (!/\bi wore\b/i.test(prior)) continue;
+    if (
+      !dayWord.test(factClauses[cut]) &&
+      factDay < date(0, now) &&
+      requestedDay(prior, now) !== factDay
+    )
+      continue;
+    return prior;
   }
   return /\bi wore\b/i.test(fact) ? fact : "";
 }
