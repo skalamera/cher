@@ -63,13 +63,16 @@ test("CRIT-246: an interjection or relative clause ahead of the wear's own day i
     "I wore jeans, any ideas why, on Friday",
   ]) {
     assert.equal(requestedDay(q, MON), "2026-12-18", q);
-    assert.equal(recordStatement(q), q, q);
-    assert.equal(requestedDay(recordStatement(q), MON), "2026-12-18", q);
+    assert.equal(recordStatement(q, MON), q, q);
+    assert.equal(requestedDay(recordStatement(q, MON), MON), "2026-12-18", q);
   }
   // A later real request is still cut, and the day kept.
   const q = "I wore jeans, which were comfy, on Friday, what about Saturday?";
-  assert.equal(recordStatement(q), "I wore jeans, which were comfy, on Friday");
-  assert.equal(requestedDay(recordStatement(q), MON), "2026-12-18");
+  assert.equal(
+    recordStatement(q, MON),
+    "I wore jeans, which were comfy, on Friday",
+  );
+  assert.equal(requestedDay(recordStatement(q, MON), MON), "2026-12-18");
 });
 
 test("CRIT-247: 'I want to say / need to mention' report a day rather than ask", () => {

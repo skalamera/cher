@@ -136,13 +136,14 @@ const stripNonCues = (s: string) =>
 // an outfit for Friday"). A weekday, with or without a modifier, may front
 // the framing ("For Friday pick a dress", "On Friday I need an outfit",
 // "Friday I need an outfit", "this Friday I need an outfit"), and a contrast
-// may lead it ("but what about Friday?"). "I need/want to say|mention|
+// may lead it ("but what about Friday?"). A question to the assistant ("can
+// you suggest shoes?") frames a request too. "I need/want to say|mention|
 // remember ..." reports rather than asks, so it is not a framing.
 // Declarative uses of cue words are judged on the stripNonCues form. Shared
 // by requestedDay (the bare-weekday veto) and recordStatement (the Record
 // cut), so the planning day and the record text agree on what is a request.
 const bareCue =
-  /^\s*(?:(?:and|but|so|then|now|ok|okay|also)[,\s]+)*(?:(?:(?:for|on)\s+)?(?:(?:this|next|coming|upcoming)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)[,\s]+)?(?:please[,\s]+)?(?:(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|for\s+\w+\s+(?:suggest|recommend)\b|(?:(?:i|we)\s+)?(?:need|want)\b(?!\s+to\s+(?:say|mention|remember|note|add|tell\s+you|vent)\b)|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|how\s+about\b|(?:any\s+)?(?:ideas?|options?)\b)/i;
+  /^\s*(?:(?:and|but|so|then|now|ok|okay|also)[,\s]+)*(?:(?:(?:for|on)\s+)?(?:(?:this|next|coming|upcoming)\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)[,\s]+)?(?:please[,\s]+)?(?:(?:can|could|would|will)\s+you\b|(?:suggest|recommend|pick|choose|find|give|show|help|tell|let)\b|for\s+\w+\s+(?:suggest|recommend)\b|(?:(?:i|we)\s+)?(?:need|want)\b(?!\s+to\s+(?:say|mention|remember|note|tell\s+you|vent)\b)|(?:what|which)\b(?!\s+(?:i|we|she|he|they)\s+wore)|how\s+about\b|(?:any\s+)?(?:ideas?|options?)\b)/i;
 // A full or contracted future modal in a planning clause ("but Friday it
 // will be too cold", "but Friday, it'll rain"); the same set as `modal` in
 // requestedDay plus the contraction.
@@ -154,6 +155,17 @@ const contrastDay =
   /^\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
 const standaloneDay =
   /^\s*but\s+(?:(?:on|for)\s+)?(?:this\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s*$/i;
+// A first-person past wear joined to a planning clause by a coordinator ("I
+// could only find sandals so I wore those"), and the same leading the next
+// clause (", so I wore those"): an assertion, not a relative reference.
+const assertedPast = new RegExp(
+  String.raw`\b(?:so|and|then|but)\s+${firstPersonPast.source}`,
+  "i",
+);
+const assertedLead = new RegExp(
+  String.raw`^\s*(?:so|and|then|but)\s+${firstPersonPast.source}`,
+  "i",
+);
 // The factual part of a Record sentence: the clauses ahead of the first
 // hypothetical opener ("I wore boots Friday, what if I wore flats tomorrow?"
 // or "I wore boots Friday but what if I wore flats tomorrow?" -> "I wore
@@ -161,11 +173,14 @@ const standaloneDay =
 // wearing boots, what if I wore flats?", "But what if I wore flats?"). Item
 // names and the day of a record come from this prefix only, so a musing
 // cannot leak into it.
-export function recordStatement(sentence: string) {
+// `now` pins the clock for the record day (tests); a non-Date second argument
+// (the index from `.map(recordStatement)` in app/page.tsx) is ignored.
+export function recordStatement(sentence: string, now?: unknown) {
   const clauses = clausesOf(sentence);
   const opener = clauses.findIndex((c) => hypothetical.test(c));
   const fact = opener < 0 ? sentence : clauses.slice(0, opener).join(",");
   const factClauses = opener < 0 ? clauses : clauses.slice(0, opener);
+  if (!/\bi wore\b/i.test(fact)) return "";
   // Planning clauses after the fact are not part of the record either, so
   // the planning day cannot date the past wear (app/page.tsx takes the
   // record day from this text). Both are judged on the clausesOf model that
@@ -175,18 +190,24 @@ export function recordStatement(sentence: string) {
   //   in requestedDay) or a request after the standalone weekday (", but
   //   Friday, I need shoes"), unless that clause is itself a past wear ahead
   //   of the modal ("but Friday, I wore boots I'll never wear again" states
-  //   a second day; "but Friday, I'll wear the boots I wore yesterday" plans);
+  //   a second day; "but Friday, I'll wear the boots I wore yesterday" plans,
+  //   while a wear asserted after the modal and joined to it, "but Friday, I
+  //   could only find sandals so I wore those", is a fact);
   // - a request framing (`bareCue`: ", I need an outfit for Friday", ", what
   //   about Friday?"), which requestedDay treats as the planning cue. A
   //   declarative relative clause ("which I paired with boots") continues
   //   the fact.
   // A cut must not lose the wear's own date: an interjection or relative
   // clause that bareCue reads as a framing ("which were comfy", "let me
-  // think") names no day of its own, so when the fact is dated to a past
-  // day that the clauses ahead of the cut would not keep, that clause is
-  // part of the fact and the scan moves on to a later cut.
-  const now = new Date();
-  const factDay = requestedDay(fact, now);
+  // think") names no day of its own, so when the clauses ahead of it name no
+  // day either, and the next day-bearing clause is a plain past day of the
+  // wear itself (not a cut, and not a comparison with its own past verb such
+  // as "like the pair I wore yesterday"), that clause is part of the fact and
+  // the scan moves on to a later cut. The guard date is read from the fact
+  // only up to that day clause, so a trailing plan ("what about tomorrow?")
+  // cannot move it. The scan is a single pass: the day of the fact prefix is
+  // tracked incrementally and requestedDay runs at most once.
+  const clock = now instanceof Date ? now : new Date();
   const dayWord =
     /\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|yesterday|today|tomorrow|ago)\b|\b\d{4}-\d\d-\d\d\b/i;
   const planningCut = (c: string, i: number) => {
@@ -195,25 +216,56 @@ export function recordStatement(sentence: string) {
       return false;
     if (bareCue.test(stripNonCues(c))) return true;
     if (!contrastDay.test(c)) return false;
-    const planning = standaloneDay.test(c) ? (factClauses[i + 1] ?? "") : c;
-    if (standaloneDay.test(c) && bareCue.test(stripNonCues(planning)))
-      return true;
+    const standalone = standaloneDay.test(c);
+    const planning = standalone ? (factClauses[i + 1] ?? "") : c;
+    if (standalone && bareCue.test(stripNonCues(planning))) return true;
     const future = planning.search(planningModal);
-    return future >= 0 && !firstPersonPast.test(planning.slice(0, future));
+    if (future < 0 || firstPersonPast.test(planning.slice(0, future)))
+      return false;
+    // A wear asserted after the modal ("I could only find sandals so I wore
+    // those", or the same split at a comma) is a fact; a relative reference
+    // ("I'll wear the boots I wore yesterday") still plans.
+    const next = factClauses[standalone ? i + 2 : i + 1] ?? "";
+    return !(
+      assertedPast.test(planning.slice(future)) || assertedLead.test(next)
+    );
   };
-  for (let cut = 1; cut < factClauses.length; cut++) {
-    if (!planningCut(factClauses[cut], cut)) continue;
-    const prior = factClauses.slice(0, cut).join(",");
-    if (!/\bi wore\b/i.test(prior)) continue;
-    if (
-      !dayWord.test(factClauses[cut]) &&
-      factDay < date(0, now) &&
-      requestedDay(prior, now) !== factDay
-    )
-      continue;
-    return prior;
+  const n = factClauses.length;
+  const isCut = factClauses.map(planningCut);
+  const hasDay = factClauses.map((c) => dayWord.test(c));
+  // dating[i]: the first day-bearing clause after i when it dates the wear
+  // itself, else -1.
+  const dating = new Array<number>(n).fill(-1);
+  for (let i = n - 2; i >= 0; i--) {
+    const k = i + 1;
+    dating[i] = hasDay[k]
+      ? !isCut[k] && !past.test(factClauses[k])
+        ? k
+        : -1
+      : dating[k];
   }
-  return /\bi wore\b/i.test(fact) ? fact : "";
+  const today = date(0, clock);
+  let seenIWore = false;
+  let seenDay = false;
+  for (let cut = 1; cut < n; cut++) {
+    seenIWore ||= /\bi wore\b/i.test(factClauses[cut - 1]);
+    seenDay ||= hasDay[cut - 1];
+    if (!isCut[cut] || !seenIWore) continue;
+    if (!hasDay[cut] && !seenDay && dating[cut] > 0) {
+      const spanDay = requestedDay(
+        factClauses.slice(0, dating[cut] + 1).join(","),
+        clock,
+      );
+      if (spanDay < today) {
+        // Every clause up to the day clause is dayless and shares this span,
+        // so resume after it; it is not a cut and now dates the prefix.
+        cut = dating[cut];
+        continue;
+      }
+    }
+    return factClauses.slice(0, cut).join(",");
+  }
+  return fact;
 }
 export function requestedDay(
   question: string,
